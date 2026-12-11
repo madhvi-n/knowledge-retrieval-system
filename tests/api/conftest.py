@@ -15,7 +15,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 
 from api.config import Settings
+from api.index import StaticIndex
 from api.main import create_app
+from api.models import ModelHub
 from api.ratelimit import MemoryRateLimiter
 from api.security import hash_password
 from core.files import LocalFileStore
@@ -90,8 +92,10 @@ class Actor:
 def _ensure_schema(url: str) -> None:
     engine = create_engine(url)
     inspector = inspect(engine)
-    cols = {c["name"] for c in inspector.get_columns("documents")} if inspector.has_table("documents") else set()
-    if "deleted_at" not in cols:  # the newest column; an older schema is rebuilt from the migrations
+    cols = (
+        {c["name"] for c in inspector.get_columns("conversations")} if inspector.has_table("conversations") else set()
+    )
+    if "summarised_count" not in cols:  # the newest column; an older schema is rebuilt from the migrations
         with engine.begin() as c:
             c.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
         subprocess.run(
@@ -113,16 +117,20 @@ class World:
             database_url=url, app_env="test", argon2_memory_kib=1024, argon2_time_cost=1, **overrides
         )
         self.store = LocalFileStore(files_dir)
+        self.provider = FakeProvider()
+        self.backend = LocalBackend(EMBED_DIM)
+        self.retrieval = RetrievalSettings(embedding_dim=EMBED_DIM, chunk_size=128, chunk_overlap=16)
+        self.hub = ModelHub(self.settings, primary=self.provider)
         self.app = create_app(
             self.settings,
             limiter=MemoryRateLimiter(lambda: self.clock.now.timestamp()),
             clock=self.clock,
             file_store=self.store,
+            index=StaticIndex(self.backend),
+            models=self.hub,
+            retrieval=self.retrieval,
         )
         self.clients: list[TestClient] = []
-        self.provider = FakeProvider()
-        self.backend = LocalBackend(EMBED_DIM)
-        self.retrieval = RetrievalSettings(embedding_dim=EMBED_DIM, chunk_size=128, chunk_overlap=16)
         self.ocr: Any = None
         self.sleeps: list[float] = []
 
@@ -140,6 +148,16 @@ class World:
             sleep=self.sleeps.append,
             clock=self.clock,
         )
+
+    def set_retrieval(self, **changes: Any) -> None:
+        """Change retrieval settings for this world, both for the worker and for asking."""
+        self.retrieval = self.retrieval.model_copy(update=changes)
+        self.app.state.retrieval = self.retrieval
+
+    def use_fallback(self, provider: Any, model: str = "backup-model", first_token_seconds: float = 5.0) -> None:
+        self.hub._secondary = provider
+        self.settings.fallback_model = model
+        self.settings.first_token_seconds = first_token_seconds
 
     def work(self, limit: int = 50) -> int:
         """Run the worker until nothing is due; returns how many jobs it took."""
