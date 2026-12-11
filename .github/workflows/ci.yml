@@ -42,8 +42,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
-      - uses: gitleaks/gitleaks-action@v2
-        env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
+      # Run the binary over the full history. gitleaks-action builds a `first-commit^..HEAD`
+      # range that fails when the first commit is the root commit.
+      - run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.3 detect --source /repo --redact -v
       - run: docker build -t retriv-api .
       - run: docker build -t retriv-web web
       - uses: aquasecurity/trivy-action@v0.36.0
