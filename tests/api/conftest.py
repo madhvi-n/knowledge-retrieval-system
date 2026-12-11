@@ -1,0 +1,227 @@
+"""API tests run against a real Postgres (TEST_DATABASE_URL) with a controllable clock."""
+
+import os
+import subprocess
+import sys
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect, text
+
+from api.config import Settings
+from api.main import create_app
+from api.ratelimit import MemoryRateLimiter
+from api.security import hash_password
+from db.models import (
+    Base,
+    Chunk,
+    Collection,
+    CollectionAccess,
+    Document,
+    DocumentVersion,
+    Team,
+    TeamMember,
+    User,
+)
+
+PASSWORD = "correct horse battery staple"
+ORIGIN = "https://testserver"
+START = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = START
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, **kwargs: float) -> None:
+        self.now += timedelta(**kwargs)
+
+
+@dataclass
+class Person:
+    id: uuid.UUID
+    email: str
+    password: str = PASSWORD
+
+
+class Actor:
+    """A browser: a cookie jar plus the CSRF token it was given at sign-in."""
+
+    def __init__(self, client: TestClient, csrf: str | None = None):
+        self.client, self.csrf = client, csrf
+
+    def request(self, method: str, url: str, **kwargs: Any) -> Any:
+        headers = dict(kwargs.pop("headers", {}))
+        if self.csrf and "X-CSRF-Token" not in headers:
+            headers["X-CSRF-Token"] = self.csrf
+        return self.client.request(method, f"/api{url}", headers=headers, **kwargs)
+
+    def get(self, url: str, **kw: Any) -> Any:
+        return self.request("GET", url, **kw)
+
+    def post(self, url: str, **kw: Any) -> Any:
+        return self.request("POST", url, **kw)
+
+    def put(self, url: str, **kw: Any) -> Any:
+        return self.request("PUT", url, **kw)
+
+    def patch(self, url: str, **kw: Any) -> Any:
+        return self.request("PATCH", url, **kw)
+
+    def delete(self, url: str, **kw: Any) -> Any:
+        return self.request("DELETE", url, **kw)
+
+
+def _ensure_schema(url: str) -> None:
+    engine = create_engine(url)
+    cols = {c["name"] for c in inspect(engine).get_columns("users")} if inspect(engine).has_table("users") else set()
+    if "totp_last_step" not in cols:
+        with engine.begin() as c:
+            c.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"], check=True, env={**os.environ, "DATABASE_URL": url}
+        )
+    with engine.begin() as c:
+        names = ", ".join(t.name for t in Base.metadata.sorted_tables)
+        c.execute(text(f"TRUNCATE {names} CASCADE"))
+    engine.dispose()
+
+
+class World:
+    def __init__(self, url: str, **overrides: Any):
+        self.clock = Clock()
+        self.settings = Settings(
+            database_url=url, app_env="test", argon2_memory_kib=1024, argon2_time_cost=1, **overrides
+        )
+        self.app = create_app(
+            self.settings, limiter=MemoryRateLimiter(lambda: self.clock.now.timestamp()), clock=self.clock
+        )
+        self.clients: list[TestClient] = []
+
+    def db(self) -> Any:
+        return self.app.state.sessionmaker()
+
+    def browser(self) -> Actor:
+        client = TestClient(self.app, base_url=ORIGIN, headers={"Origin": ORIGIN})
+        self.clients.append(client)
+        return Actor(client)
+
+    def login(self, who: Person, *, actor: Actor | None = None, code: str | None = None) -> Actor:
+        actor = actor or self.browser()
+        body: dict[str, Any] = {"email": who.email, "password": who.password}
+        if code:
+            body["code"] = code
+        r = actor.post("/auth/login", json=body)
+        assert r.status_code == 200, r.text
+        actor.csrf = r.json()["csrf_token"]
+        return actor
+
+    # ------------------------------------------------------------- fixtures data
+
+    def add_user(
+        self,
+        role: str = "reader",
+        email: str | None = None,
+        *,
+        name: str = "Test Person",
+        password: str = PASSWORD,
+        must_change: bool = False,
+        **extra: Any,
+    ) -> Person:
+        email = email or f"{role}-{uuid.uuid4().hex[:6]}@example.com"
+        with self.db() as db:
+            user = User(
+                email=email,
+                name=name,
+                role=role,
+                password_hash=hash_password(self.app.state.hasher, password),
+                must_change_password=must_change,
+                **extra,
+            )
+            db.add(user)
+            db.commit()
+            return Person(user.id, email, password)
+
+    def add_collection(self, name: str) -> uuid.UUID:
+        with self.db() as db:
+            c = Collection(name=name)
+            db.add(c)
+            db.commit()
+            return c.id
+
+    def grant(
+        self, collection: uuid.UUID, *, user: Person | None = None, team: uuid.UUID | None = None, level: str = "read"
+    ) -> None:
+        with self.db() as db:
+            db.add(
+                CollectionAccess(collection_id=collection, user_id=user.id if user else None, team_id=team, level=level)
+            )
+            db.commit()
+
+    def add_team(self, name: str, *members: Person) -> uuid.UUID:
+        with self.db() as db:
+            t = Team(name=name)
+            db.add(t)
+            db.flush()
+            db.add_all(TeamMember(team_id=t.id, user_id=m.id) for m in members)
+            db.commit()
+            return t.id
+
+    def add_document(self, collection: uuid.UUID, name: str, *, passages: int = 3) -> uuid.UUID:
+        with self.db() as db:
+            doc = Document(collection_id=collection, name=name, status="ready")
+            db.add(doc)
+            db.flush()
+            version = DocumentVersion(
+                document_id=doc.id,
+                file_key=f"k/{uuid.uuid4()}",
+                sha256="0" * 64,
+                size_bytes=10,
+                mime_type="application/pdf",
+                pages=2,
+                chunks=passages,
+            )
+            db.add(version)
+            db.flush()
+            doc.current_version_id = version.id
+            db.add_all(
+                Chunk(document_version_id=version.id, ordinal=i, page=1, token_count=10, text_hash="0" * 64)
+                for i in range(passages)
+            )
+            db.commit()
+            return doc.id
+
+    def audit_actions(self) -> list[str]:
+        with self.db() as db:
+            return [r[0] for r in db.execute(text("SELECT action FROM audit_log ORDER BY created_at, id"))]
+
+
+@pytest.fixture
+def make_world(database_url: str) -> Iterator[Any]:
+    _ensure_schema(database_url)
+    worlds: list[World] = []
+
+    def make(**overrides: Any) -> World:
+        w = World(database_url, **overrides)
+        worlds.append(w)
+        return w
+
+    yield make
+    for w in worlds:
+        for c in w.clients:
+            c.close()
+        w.app.state.engine.dispose()
+
+
+@pytest.fixture
+def world(make_world: Any) -> World:
+    w: World = make_world()
+    return w
