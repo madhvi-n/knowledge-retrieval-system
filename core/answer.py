@@ -77,6 +77,7 @@ def build_user_prompt(
     *,
     window: int,
     nonce: str | None = None,
+    summary: str | None = None,
 ) -> str:
     nonce = nonce or secrets.token_hex(4)
     open_fence, close_fence = f"<<<PASSAGE-{nonce}", f"PASSAGE-{nonce}>>>"
@@ -90,7 +91,8 @@ def build_user_prompt(
     parts = ["## Passages", "\n\n".join(blocks)]
     if recent:
         h_open, h_close = f"<<<HISTORY-{nonce}", f"HISTORY-{nonce}>>>"
-        lines = "\n".join(f"{t.role}: {_defence(_defence(t.text, h_open), h_close)}" for t in recent)
+        turns = [Turn("summary of earlier turns", summary)] if summary else []
+        lines = "\n".join(f"{t.role}: {_defence(_defence(t.text, h_open), h_close)}" for t in turns + recent)
         parts += ["## Conversation so far", f"{h_open}\n{lines}\n{h_close}"]
     parts += ["## Question", question]
     return "\n\n".join(parts)
@@ -140,6 +142,7 @@ def answer_stream(
     collection_names: Sequence[str] = (),
     system_prompt: str = DEFAULT_SYSTEM_PROMPT,
     nonce: str | None = None,
+    summary: str | None = None,
 ) -> Iterator[Delta | Done]:
     """Yield Delta events as the model writes, then one Done with the checked answer.
 
@@ -163,7 +166,7 @@ def answer_stream(
         )
         return
 
-    prompt = build_user_prompt(question, passages, history, window=settings.memory_window, nonce=nonce)
+    prompt = build_user_prompt(question, passages, history, window=settings.memory_window, nonce=nonce, summary=summary)
     pieces: list[str] = []
     ttft_ms: int | None = None
     for text in provider.stream_chat(
@@ -186,8 +189,8 @@ def answer_stream(
             cited,
             invalid,
             False,
-            settings.answer_model,
-            provider.name,
+            provider.model_used or settings.answer_model,
+            provider.provider_used or provider.name,
             ttft_ms,
             int((time.perf_counter() - started) * 1000),
         )

@@ -1,5 +1,7 @@
 """Retrieval and answer settings: defaults and allowed ranges from the build spec."""
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -26,6 +28,7 @@ class RetrievalSettings(BaseModel):
     answer_model: str = "gemini-3.5-flash-lite"
     max_answer_tokens: int = Field(default=1024, ge=256, le=8192)
     memory_window: int = Field(default=6, ge=0, le=20)
+    answer_cache_seconds: Literal[0, 900, 3600, 86400] = 3600  # off, 15 min, 1 hour, 1 day
 
     @model_validator(mode="after")
     def _overlap_smaller_than_chunk(self) -> "RetrievalSettings":

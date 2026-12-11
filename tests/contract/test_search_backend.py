@@ -110,6 +110,13 @@ def test_delete_version_removes_only_that_version(make) -> None:  # type: ignore
     assert backend.delete_version("v1") == 0
 
 
+def test_chunks_can_be_read_back_by_id(make) -> None:  # type: ignore[no-untyped-def]
+    backend = make()
+    found = backend.get_chunks(["hr-1", "fin-1", "nope"])
+    assert set(found) == {"hr-1", "fin-1"} and found["hr-1"].collection_id == "hr"
+    assert backend.get_chunks([]) == {}
+
+
 def test_index_version_changes_on_add(make) -> None:  # type: ignore[no-untyped-def]
     backend = make()
     before = backend.index_version

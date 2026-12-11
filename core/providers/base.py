@@ -8,6 +8,10 @@ class ModelProvider(ABC):
     """Embeddings and streamed chat from one vendor."""
 
     name: str
+    # Filled in by a per-request FailoverProvider: who actually answered.
+    model_used: str | None = None
+    provider_used: str | None = None
+    fallback_used: bool = False
 
     @abstractmethod
     def embed(self, texts: Sequence[str], *, model: str, dim: int) -> Vector:

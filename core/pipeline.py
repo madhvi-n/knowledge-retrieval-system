@@ -70,6 +70,7 @@ def ask(
     allowed_collections: Mapping[str, str],  # id -> name; required, never "all"
     history: Sequence[Turn] = (),
     system_prompt: str = DEFAULT_SYSTEM_PROMPT,
+    summary: str | None = None,
 ) -> Iterator[Retrieved | Delta | Done]:
     """Search the allowed collections, pick passages, stream the answer."""
     merged: list[SearchHit] = []
@@ -101,4 +102,5 @@ def ask(
         history=history,
         collection_names=list(allowed_collections.values()),
         system_prompt=system_prompt,
+        summary=summary,
     )

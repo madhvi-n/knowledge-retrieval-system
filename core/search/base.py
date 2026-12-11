@@ -59,6 +59,11 @@ class SearchBackend(ABC):
         """Remove the passages of one document version; returns how many were removed."""
 
     @abstractmethod
+    def get_chunks(self, chunk_ids: Sequence[str]) -> dict[str, Chunk]:
+        """Passages by id, for showing the sources of an earlier answer. Missing ids are left out.
+        The caller must check the collection against the user's access before showing the text."""
+
+    @abstractmethod
     def count(self, allowed_collection_ids: Collection[str]) -> int:
         """Passages in the given collections only."""
 

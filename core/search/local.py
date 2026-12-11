@@ -80,6 +80,10 @@ class LocalBackend(SearchBackend):
         allowed_set = set(allowed)
         return [i for i, c in enumerate(self._chunks) if c.collection_id in allowed_set]
 
+    def get_chunks(self, chunk_ids: Sequence[str]) -> dict[str, Chunk]:
+        wanted = set(chunk_ids)
+        return {c.id: c for c in self._chunks if c.id in wanted}
+
     def count(self, allowed_collection_ids: Collection[str]) -> int:
         return len(self._rows(allowed_collection_ids))
 

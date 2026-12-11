@@ -6,6 +6,10 @@ def get_provider(name: str) -> ModelProvider:
         from core.providers.gemini import GeminiProvider
 
         return GeminiProvider()
+    if name == "azure_openai":
+        from core.providers.azure_openai import AzureOpenAIProvider
+
+        return AzureOpenAIProvider()
     if name == "fake":
         from core.providers.fake import FakeProvider
 
