@@ -8,7 +8,7 @@ from api import permissions
 from api.audit import audit
 from api.deps import Admin, Db, Reader, client_ip
 from api.schemas import AccessIn, CollectionIn, CollectionOut, Grantees
-from db.models import Collection, CollectionAccess, Document, DocumentVersion, Team, User
+from db.models import Collection, CollectionAccess, Team, User
 
 router = APIRouter()
 
@@ -87,58 +87,3 @@ def set_access(collection_id: uuid.UUID, body: AccessIn, auth: Admin, db: Db, re
     )
     db.commit()
     return _access(db, collection_id)
-
-
-@router.get("/collections/{collection_id}/documents")
-def list_documents(collection_id: uuid.UUID, auth: Reader, db: Db) -> list[dict[str, object]]:
-    permissions.get_collection(db, auth.user, collection_id)
-    rows = db.execute(
-        select(Document, DocumentVersion)
-        .outerjoin(DocumentVersion, DocumentVersion.id == Document.current_version_id)
-        .where(Document.collection_id == collection_id)
-        .order_by(Document.name)
-    )
-    return [
-        {
-            "id": d.id,
-            "name": d.name,
-            "status": d.status,
-            "error": d.error,
-            "pages": v.pages if v else None,
-            "chunks": v.chunks if v else None,
-            "mime_type": v.mime_type if v else None,
-            "created_at": d.created_at,
-        }
-        for d, v in rows
-    ]
-
-
-@router.get("/documents/{document_id}")
-def get_document(document_id: uuid.UUID, auth: Reader, db: Db) -> dict[str, object]:
-    doc = permissions.get_document(db, auth.user, document_id)
-    versions = db.scalars(
-        select(DocumentVersion)
-        .where(DocumentVersion.document_id == doc.id)
-        .order_by(DocumentVersion.uploaded_at.desc())
-    )
-    return {
-        "id": doc.id,
-        "collection_id": doc.collection_id,
-        "name": doc.name,
-        "status": doc.status,
-        "error": doc.error,
-        "current_version_id": doc.current_version_id,
-        "versions": [
-            {
-                "id": v.id,
-                "size_bytes": v.size_bytes,
-                "mime_type": v.mime_type,
-                "pages": v.pages,
-                "chunks": v.chunks,
-                "uploaded_by": v.uploaded_by,
-                "uploaded_at": v.uploaded_at,
-                "replaced_at": v.replaced_at,
-            }
-            for v in versions
-        ],
-    }

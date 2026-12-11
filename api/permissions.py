@@ -63,7 +63,7 @@ def get_collection(db: Session, user: User, collection_id: uuid.UUID, *, edit: b
 
 def get_document(db: Session, user: User, document_id: uuid.UUID, *, edit: bool = False) -> Document:
     document = db.get(Document, document_id)
-    if document is None:
+    if document is None or document.deleted_at is not None:
         raise NotVisible
     allowed = editable_collections(db, user) if edit else readable_collections(db, user)
     if document.collection_id not in allowed:

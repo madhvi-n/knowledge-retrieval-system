@@ -35,7 +35,7 @@ def status(auth: Reader, db: Db) -> dict[str, object]:
         db.scalar(
             select(func.count())
             .select_from(Document)
-            .where(Document.collection_id.in_(readable), Document.status == "ready")
+            .where(Document.collection_id.in_(readable), Document.status == "ready", Document.deleted_at.is_(None))
         )
         or 0
     )
@@ -45,7 +45,7 @@ def status(auth: Reader, db: Db) -> dict[str, object]:
             .select_from(Chunk)
             .join(DocumentVersion, DocumentVersion.id == Chunk.document_version_id)
             .join(Document, Document.current_version_id == DocumentVersion.id)
-            .where(Document.collection_id.in_(readable))
+            .where(Document.collection_id.in_(readable), Document.deleted_at.is_(None))
         )
         or 0
     )
@@ -55,7 +55,11 @@ def status(auth: Reader, db: Db) -> dict[str, object]:
             .select_from(IngestionJob)
             .join(DocumentVersion, DocumentVersion.id == IngestionJob.document_version_id)
             .join(Document, Document.id == DocumentVersion.document_id)
-            .where(Document.collection_id.in_(readable), IngestionJob.state.in_(("queued", "processing")))
+            .where(
+                Document.collection_id.in_(readable),
+                Document.deleted_at.is_(None),
+                IngestionJob.state.in_(("queued", "processing")),
+            )
         )
         or 0
     )
