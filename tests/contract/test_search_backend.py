@@ -1,0 +1,120 @@
+"""Every SearchBackend must pass this suite. Add new backends to BACKENDS."""
+
+import numpy as np
+import pytest
+
+from core.search.base import SearchBackend
+from core.search.local import LocalBackend
+from tests.helpers import CORPUS, DIM, PROVIDER, build_local, embed, make_chunk
+
+BACKENDS = {"local": build_local}
+
+
+@pytest.fixture(params=BACKENDS)
+def make(request: pytest.FixtureRequest):  # type: ignore[no-untyped-def]
+    return BACKENDS[request.param]
+
+
+def search(backend: SearchBackend, query: str, allowed, k: int = 10):  # type: ignore[no-untyped-def]
+    return backend.hybrid(query, embed(query), allowed, k, k, k)
+
+
+def test_only_allowed_collections_come_back(make) -> None:  # type: ignore[no-untyped-def]
+    backend = make()
+    for query in ["annual leave", "deployment pipeline", "budget cloud spend", "the"]:
+        hits = search(backend, query, {"hr"})
+        assert hits and {h.chunk.collection_id for h in hits} == {"hr"}
+
+
+def test_restricted_text_is_not_found_by_exact_query(make) -> None:  # type: ignore[no-untyped-def]
+    """Permission leak probe: the user asks with the restricted passage's own words."""
+    backend = make()
+    restricted = next(r for r in CORPUS if r[0] == "fin-1")
+    assert search(backend, restricted[3], {"hr", "eng"}) != []  # other passages may match...
+    assert all(h.chunk.id != "fin-1" for h in search(backend, restricted[3], {"hr", "eng"}))
+
+
+def test_no_allowed_collections_returns_nothing(make) -> None:  # type: ignore[no-untyped-def]
+    assert search(make(), "annual leave", set()) == []
+    assert search(make(), "annual leave", {"does-not-exist"}) == []
+
+
+def test_count_respects_the_filter(make) -> None:  # type: ignore[no-untyped-def]
+    backend = make()
+    assert backend.count({"hr"}) == 3
+    assert backend.count({"hr", "eng"}) == 5
+    assert backend.count(set()) == 0
+
+
+def test_other_collections_do_not_change_scores(make) -> None:  # type: ignore[no-untyped-def]
+    """Keyword statistics must come from the allowed passages only."""
+    hr_only = make([r for r in CORPUS if r[1] == "hr"])
+    everything = make()
+    for query in ["annual leave policy", "escalation form people"]:
+        a, b = search(hr_only, query, {"hr"}), search(everything, query, {"hr"})
+        assert [h.chunk.id for h in a] == [h.chunk.id for h in b]
+        assert [h.sparse_score for h in a] == pytest.approx([h.sparse_score for h in b])
+        assert [h.rrf_score for h in a] == pytest.approx([h.rrf_score for h in b])
+
+
+def test_hits_explain_themselves(make) -> None:  # type: ignore[no-untyped-def]
+    hits = search(make(), "annual leave", {"hr", "eng", "fin"})
+    assert [h.fused_rank for h in hits] == list(range(1, len(hits) + 1))
+    assert [h.rrf_score for h in hits] == sorted((h.rrf_score for h in hits), reverse=True)
+    for h in hits:
+        assert h.dense_rank is not None or h.sparse_rank is not None
+        assert (h.dense_rank is None) == (h.dense_score is None)
+        assert (h.sparse_rank is None) == (h.sparse_score is None)
+        assert h.vector is not None and h.vector.shape == (DIM,)
+    assert hits[0].chunk.id == "hr-1"
+
+
+def test_keyword_only_match_is_found(make) -> None:  # type: ignore[no-untyped-def]
+    """A rare exact term has no meaning-vector help but BM25 must still find it."""
+    backend = make()
+    hits = backend.hybrid("zyxwv", embed("completely unrelated words"), {"hr"}, 3, 3, 3)
+    top = next(h for h in hits if h.chunk.id == "hr-3")
+    assert top.sparse_rank == 1
+
+
+def test_limits_are_respected(make) -> None:  # type: ignore[no-untyped-def]
+    backend = make()
+    hits = backend.hybrid("leave", embed("leave"), {"hr", "eng", "fin"}, 1, 1, 10)
+    assert sum(h.dense_rank is not None for h in hits) == 1
+    assert sum(h.sparse_rank is not None for h in hits) <= 1
+    assert len(backend.hybrid("leave", embed("leave"), {"hr", "eng", "fin"}, 10, 10, 2)) == 2
+
+
+def test_delete_document_removes_its_passages(make) -> None:  # type: ignore[no-untyped-def]
+    backend = make()
+    before = backend.index_version
+    assert backend.delete_document("leave.pdf") == 2
+    assert backend.index_version > before
+    assert backend.count({"hr"}) == 1
+    assert all(h.chunk.document_id != "leave.pdf" for h in search(backend, "annual leave", {"hr"}))
+    assert backend.delete_document("leave.pdf") == 0
+
+
+def test_index_version_changes_on_add(make) -> None:  # type: ignore[no-untyped-def]
+    backend = make()
+    before = backend.index_version
+    c = make_chunk("x", "hr", "new.pdf", "new text here")
+    backend.add([c], PROVIDER.embed([c.text], model="m", dim=DIM))
+    assert backend.index_version > before
+
+
+def test_wrong_vector_shape_is_refused() -> None:
+    backend = LocalBackend(DIM)
+    with pytest.raises(ValueError):
+        backend.add([make_chunk("a", "hr", "d", "t")], np.zeros((1, DIM + 1), dtype=np.float32))
+
+
+def test_save_and_load_round_trip_without_pickle(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    backend = build_local()
+    backend.save(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["chunks.json", "vectors.npy"]
+    np.load(tmp_path / "vectors.npy", allow_pickle=False)  # raises if it were a pickle
+    loaded = LocalBackend.load(tmp_path)
+    a, b = search(backend, "annual leave", {"hr", "eng"}), search(loaded, "annual leave", {"hr", "eng"})
+    assert [h.chunk.id for h in a] == [h.chunk.id for h in b]
+    assert [h.dense_score for h in a] == pytest.approx([h.dense_score for h in b])
