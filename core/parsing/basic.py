@@ -1,4 +1,4 @@
-"""Plain readers for local experiments (the CLI). Uploads go through the sandboxed readers in core/parsing/sandbox.py."""
+"""Plain readers for local experiments (the CLI). Uploads use the sandboxed readers in sandbox.py."""
 
 from pathlib import Path
 
