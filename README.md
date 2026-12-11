@@ -4,7 +4,7 @@ Intelligent Knowledge Retrieval Powered by Hybrid RAG.
 
 A production-oriented knowledge base that combines BM25 keyword search, vector retrieval, reranking, and RAG to deliver context-aware answers.
 
-Choices made along the way are in `docs/decisions.md`.
+Choices made along the way are in `docs/decisions.md`; what broke and how it was fixed is in `STATUSLOG.md`.
 
 ## Status
 
