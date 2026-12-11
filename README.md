@@ -14,7 +14,7 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 | 2 | Retrieval core: chunking, local FAISS + BM25 + RRF backend, rerank, answers with citations, CLI | ✅ Done |
 | 3 | Auth and permissions: login, sessions, two-step codes, users and teams, roles, collections and access | ✅ Done |
 | 4 | Ingestion: uploads, file store, job queue, worker, parsers for all types, OCR, versioning | ✅ Done |
-| 5 | Ask API: NDJSON stream, conversations, permission-safe cache, fallback provider, abstention | ⬜ Not started |
+| 5 | Ask API: NDJSON stream, conversations, permission-safe cache, fallback provider, abstention | ✅ Done |
 | 6 | UI part 1: shell, sidebar, Ask page, Sources panel, conversation list, composer, feedback | ⬜ Not started |
 | 7 | UI part 2: Documents, document detail, Settings with history and estimate | ⬜ Not started |
 | 8 | Evals harness, golden-set format, thresholds, CI gate | ⬜ Not started |
@@ -72,6 +72,26 @@ Editors upload files to collections they can edit; a worker reads them and makes
 - **Try it locally without a model key:** set `MODEL_PROVIDER=fake` in `.env` (stand-in embeddings, not a real model), `docker compose up --build`, upload through the API, and watch `docker compose logs -f worker`.
 - Files and the local search index live in the `appdata` volume (`/data/files`, `/data/index`). Azure Blob Storage and Service Bus replace the local file store and Postgres queue in milestone 10.
 
+## Asking questions
+
+`POST /api/ask` (any signed-in reader) streams `application/x-ndjson`, one JSON object per line, each with an `event` field:
+
+| Event | When |
+| --- | --- |
+| `stage` | `searching_meaning`, `searching_keywords`, `merging`, `writing`, as each starts |
+| `sources` | the numbered passages with document, page, text and why each was chosen (ranks and scores) |
+| `delta` | the answer text as it is written |
+| `notice` | `fallback_used` (the backup model answered) or `cached` |
+| `done` | `message_id`, `conversation_id`, `cited`, `model`, `provider`, `latency_ms`, `ttft_ms`, `abstained`, the final `text` and the `highlights` |
+| `error` | `code` and a plain-English `message`; nothing follows it |
+
+Body: `question`, optional `conversation_id`, `collection_ids` (a subset of what you can read), `rerank`, `regenerate`. Also: `GET/POST /api/conversations`, `GET/PATCH/DELETE /api/conversations/{id}` (owner only), `POST /api/messages/{id}/feedback`, `GET /api/suggestions`.
+
+- Only collections you can read are searched, and an unreadable collection is a 404. If nothing relevant is found the answer says the documents don't cover it and lists the collections searched; the model is not called.
+- Answers are cached (default 1 hour) per set of collections and index version, so a cached answer is never shown to someone who can read different collections.
+- Set `FALLBACK_PROVIDER` (`azure_openai` or `gemini`) and `FALLBACK_MODEL` to have a backup model answer when the main one is slow (10 s to a first word) or fails. `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_KEY` configure Azure OpenAI.
+- Older turns beyond the memory window are summarised, not dropped.
+
 ## Try the retrieval core
 
 Index files into a local folder (`.index/`) and ask questions. Needs no Docker or database.
@@ -107,7 +127,7 @@ Without `TEST_DATABASE_URL` the migration tests are skipped.
 
 All settings come from environment variables (see `.env.example`). Never commit `.env`.
 Required: `SECRET_KEY` (at least 32 characters) and `TOTP_ENCRYPTION_KEY` (a Fernet key). The app will not start without them. Set `COOKIE_SECURE=false` only for plain-http local runs; production refuses to start with it off.
-Ingestion settings (all optional, with defaults): `MODEL_PROVIDER` (`gemini` or `fake`), `FILE_STORE_DIR`, `INDEX_DIR`, `MAX_UPLOAD_MB` (25), `MAX_FILES_PER_UPLOAD` (20), `MAX_PAGES` (1000), `PARSE_TIMEOUT_SECONDS` (60), `PARSE_MEMORY_MB` (1024), `INGEST_MAX_ATTEMPTS` (3), `DELETED_RETENTION_DAYS` (30).
+Ingestion settings (all optional, with defaults): `MODEL_PROVIDER` (`gemini` or `fake`), `FILE_STORE_DIR`, `INDEX_DIR`, `MAX_UPLOAD_MB` (25), `MAX_FILES_PER_UPLOAD` (20), `MAX_PAGES` (1000), `PARSE_TIMEOUT_SECONDS` (60), `PARSE_MEMORY_MB` (1024), `INGEST_MAX_ATTEMPTS` (3), `DELETED_RETENTION_DAYS` (30). Asking: `FALLBACK_PROVIDER`, `FALLBACK_MODEL`, `FIRST_TOKEN_SECONDS` (10), `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`.
 Retrieval settings (chunk size, candidate counts, rerank, models and their allowed ranges) live in `core/settings.py` with the defaults from the build spec.
 In production (`APP_ENV=production`) the app refuses to start if `DEV_LOGIN` is on or `DATABASE_URL` / `REDIS_URL` are unset.
 
