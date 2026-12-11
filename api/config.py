@@ -1,5 +1,6 @@
 """Settings read from environment variables only."""
 
+import os
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,19 +14,44 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     dev_login: bool = False
 
+    # Required in every environment: the app refuses to start without them.
+    secret_key: str = ""  # signs CSRF tokens; at least 32 characters
+    totp_encryption_key: str = ""  # Fernet key (urlsafe base64 of 32 bytes) for TOTP secrets
+
+    cookie_secure: bool = True  # set COOKIE_SECURE=false only for plain-http local runs
+    allowed_origins: str = ""  # comma-separated extra origins allowed to send state-changing requests
+
+    session_idle_hours: int = 8
+    session_absolute_days: int = 7
+    lockout_failures: int = 5
+    lockout_minutes: int = 15
+    login_attempts_per_minute: int = 10  # per IP address
+    link_valid_hours: int = 24
+    argon2_memory_kib: int = 65536
+    argon2_time_cost: int = 3
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
 
-    def check_production(self) -> None:
-        """Refuse to start in production with unsafe or missing settings."""
-        if not self.is_production:
-            return
-        if self.dev_login:
-            raise RuntimeError("DEV_LOGIN must be off in production")
-        for name in ("database_url", "redis_url"):
-            if name.upper() not in __import__("os").environ:
-                raise RuntimeError(f"{name.upper()} is required in production")
+    @property
+    def origins(self) -> set[str]:
+        return {o.strip().rstrip("/") for o in self.allowed_origins.split(",") if o.strip()}
+
+    def check_startup(self) -> None:
+        """Refuse to start with missing or unsafe settings."""
+        if self.is_production:
+            if self.dev_login:
+                raise RuntimeError("DEV_LOGIN must be off in production")
+            for name in ("database_url", "redis_url"):
+                if name.upper() not in os.environ:
+                    raise RuntimeError(f"{name.upper()} is required in production")
+            if not self.cookie_secure:
+                raise RuntimeError("COOKIE_SECURE must be on in production")
+        if len(self.secret_key) < 32:
+            raise RuntimeError("SECRET_KEY is required and must be at least 32 characters")
+        if not self.totp_encryption_key:
+            raise RuntimeError("TOTP_ENCRYPTION_KEY is required")
 
 
 @lru_cache
