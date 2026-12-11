@@ -27,6 +27,20 @@ class Settings(BaseSettings):
     lockout_minutes: int = 15
     login_attempts_per_minute: int = 10  # per IP address
     link_valid_hours: int = 24
+
+    # Ingestion (milestone 4)
+    model_provider: str = "gemini"  # which ModelProvider embeds passages: gemini or fake
+    file_store_dir: str = "data/files"  # where uploaded files are kept (local FileStore)
+    index_dir: str = "data/index"  # the local search index the worker writes
+    max_upload_mb: int = 25
+    max_files_per_upload: int = 20
+    max_pages: int = 1000  # pages, slides or sheets in one file
+    parse_timeout_seconds: int = 60
+    parse_memory_mb: int = 1024
+    ingest_max_attempts: int = 3
+    deleted_retention_days: int = 30
+    document_intelligence_endpoint: str = ""  # Azure Document Intelligence, for scanned PDFs
+    document_intelligence_key: str = ""
     argon2_memory_kib: int = 65536
     argon2_time_cost: int = 3
 

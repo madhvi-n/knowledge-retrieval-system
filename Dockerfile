@@ -8,7 +8,8 @@ COPY api api
 COPY core core
 COPY db db
 COPY worker worker
-RUN useradd --system app
+# /data holds uploaded files and the local search index; compose mounts one volume there for api and worker.
+RUN useradd --system app && mkdir -p /data/files /data/index && chown -R app /data
 USER app
 EXPOSE 8000
 CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -1,12 +1,79 @@
-"""Ingestion worker. Reads the JobQueue from milestone 4; for now it only idles."""
+"""Ingestion worker: takes jobs from the queue and indexes uploaded files."""
 
+import logging
+import signal
 import time
+from pathlib import Path
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from api.config import get_settings
+from core.files import LocalFileStore
+from core.parsing.ocr import DocumentIntelligenceOcr, OcrEngine
+from core.providers import get_provider
+from core.search.local import LocalBackend
+from core.settings import RetrievalSettings
+from db.queue import PostgresJobQueue
+from worker.ingest import Ingestor
+
+POLL_SECONDS = 2
+PURGE_EVERY_SECONDS = 3600
+
+log = logging.getLogger("retriv.worker")
+
+
+def build_ingestor() -> Ingestor:
+    settings = get_settings()
+    settings.check_startup()
+    retrieval = RetrievalSettings()  # stored settings arrive in milestone 7
+    sessions = sessionmaker(create_engine(settings.database_url, pool_pre_ping=True), expire_on_commit=False)
+    index_dir = Path(settings.index_dir)
+    backend = (
+        LocalBackend.load(index_dir) if (index_dir / "chunks.json").exists() else LocalBackend(retrieval.embedding_dim)
+    )
+    ocr: OcrEngine | None = None
+    if settings.document_intelligence_endpoint and settings.document_intelligence_key:
+        ocr = DocumentIntelligenceOcr(settings.document_intelligence_endpoint, settings.document_intelligence_key)
+    return Ingestor(
+        sessions=sessions,
+        queue=PostgresJobQueue(sessions),
+        store=LocalFileStore(settings.file_store_dir),
+        backend=backend,
+        provider=get_provider(settings.model_provider),
+        retrieval=retrieval,
+        config=settings,
+        ocr=ocr,
+        persist=lambda: backend.save(index_dir),
+    )
 
 
 def main() -> None:
-    print("worker started; no jobs defined yet", flush=True)
-    while True:
-        time.sleep(30)
+    logging.basicConfig(
+        level=logging.INFO, format='{"time":"%(asctime)s","level":"%(levelname)s","message":"%(message)s"}'
+    )
+    ingestor = build_ingestor()
+    stopping = False
+
+    def stop(*_: object) -> None:
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    log.info("worker started")
+    last_purge = 0.0
+    while not stopping:
+        if ingestor.run_next():
+            continue
+        ingestor.drop_removed_from_index()
+        if time.monotonic() - last_purge > PURGE_EVERY_SECONDS:
+            last_purge = time.monotonic()
+            removed = ingestor.purge_deleted()
+            if removed:
+                log.info("purged %d documents past the retention period", removed)
+        time.sleep(POLL_SECONDS)
+    log.info("worker stopped")
 
 
 if __name__ == "__main__":

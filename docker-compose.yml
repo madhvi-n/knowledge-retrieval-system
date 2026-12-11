@@ -26,6 +26,10 @@ services:
     env_file: [.env]
     command: sh -c "alembic upgrade head && uvicorn api.main:app --host 0.0.0.0 --port 8000"
     ports: ["8000:8000"]
+    environment: &data-paths
+      FILE_STORE_DIR: /data/files
+      INDEX_DIR: /data/index
+    volumes: [appdata:/data]
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -33,6 +37,8 @@ services:
     build: .
     env_file: [.env]
     command: python -m worker.main
+    environment: *data-paths
+    volumes: [appdata:/data]
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -41,5 +47,6 @@ services:
     ports: ["5173:80"]
     depends_on: [api]
 volumes:
+  appdata:
   pgdata:
   azurite:
