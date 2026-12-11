@@ -123,6 +123,7 @@ class Document(Base):
     error: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = _now()
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # kept 30 days, then purged
 
 
 class DocumentVersion(Base):
@@ -159,11 +160,14 @@ class IngestionJob(Base):
     document_version_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("document_versions.id", ondelete="CASCADE"), index=True
     )
-    state: Mapped[str] = mapped_column(String(12), default="queued", index=True)
+    state: Mapped[str] = mapped_column(String(12), default="queued", index=True)  # queued, processing, done, failed
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     stage: Mapped[str | None] = mapped_column(String(20))
     progress: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
+    # Earliest time a worker may take the job: the retry delay while queued, the lease while processing.
+    run_after: Mapped[datetime] = _now()
+    created_at: Mapped[datetime] = _now()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
