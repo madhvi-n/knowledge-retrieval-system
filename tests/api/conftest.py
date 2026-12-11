@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,6 +18,10 @@ from api.config import Settings
 from api.main import create_app
 from api.ratelimit import MemoryRateLimiter
 from api.security import hash_password
+from core.files import LocalFileStore
+from core.providers.fake import FakeProvider
+from core.search.local import LocalBackend
+from core.settings import RetrievalSettings
 from db.models import (
     Base,
     Chunk,
@@ -28,6 +33,8 @@ from db.models import (
     TeamMember,
     User,
 )
+from db.queue import PostgresJobQueue
+from worker.ingest import Ingestor
 
 PASSWORD = "correct horse battery staple"
 ORIGIN = "https://testserver"
@@ -82,8 +89,9 @@ class Actor:
 
 def _ensure_schema(url: str) -> None:
     engine = create_engine(url)
-    cols = {c["name"] for c in inspect(engine).get_columns("users")} if inspect(engine).has_table("users") else set()
-    if "totp_last_step" not in cols:
+    inspector = inspect(engine)
+    cols = {c["name"] for c in inspector.get_columns("documents")} if inspector.has_table("documents") else set()
+    if "deleted_at" not in cols:  # the newest column; an older schema is rebuilt from the migrations
         with engine.begin() as c:
             c.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
         subprocess.run(
@@ -95,16 +103,50 @@ def _ensure_schema(url: str) -> None:
     engine.dispose()
 
 
+EMBED_DIM = 256
+
+
 class World:
-    def __init__(self, url: str, **overrides: Any):
+    def __init__(self, url: str, files_dir: Path, **overrides: Any):
         self.clock = Clock()
         self.settings = Settings(
             database_url=url, app_env="test", argon2_memory_kib=1024, argon2_time_cost=1, **overrides
         )
+        self.store = LocalFileStore(files_dir)
         self.app = create_app(
-            self.settings, limiter=MemoryRateLimiter(lambda: self.clock.now.timestamp()), clock=self.clock
+            self.settings,
+            limiter=MemoryRateLimiter(lambda: self.clock.now.timestamp()),
+            clock=self.clock,
+            file_store=self.store,
         )
         self.clients: list[TestClient] = []
+        self.provider = FakeProvider()
+        self.backend = LocalBackend(EMBED_DIM)
+        self.retrieval = RetrievalSettings(embedding_dim=EMBED_DIM, chunk_size=128, chunk_overlap=16)
+        self.ocr: Any = None
+        self.sleeps: list[float] = []
+
+    def ingestor(self) -> Ingestor:
+        """A worker wired to this world's database, file store and an in-memory search index."""
+        return Ingestor(
+            sessions=self.app.state.sessionmaker,
+            queue=PostgresJobQueue(self.app.state.sessionmaker, self.clock),
+            store=self.store,
+            backend=self.backend,
+            provider=self.provider,
+            retrieval=self.retrieval,
+            config=self.settings,
+            ocr=self.ocr,
+            sleep=self.sleeps.append,
+            clock=self.clock,
+        )
+
+    def work(self, limit: int = 50) -> int:
+        """Run the worker until nothing is due; returns how many jobs it took."""
+        worker, taken = self.ingestor(), 0
+        while taken < limit and worker.run_next():
+            taken += 1
+        return taken
 
     def db(self) -> Any:
         return self.app.state.sessionmaker()
@@ -205,12 +247,12 @@ class World:
 
 
 @pytest.fixture
-def make_world(database_url: str) -> Iterator[Any]:
+def make_world(database_url: str, tmp_path: Path) -> Iterator[Any]:
     _ensure_schema(database_url)
     worlds: list[World] = []
 
     def make(**overrides: Any) -> World:
-        w = World(database_url, **overrides)
+        w = World(database_url, tmp_path / f"files-{len(worlds)}", **overrides)
         worlds.append(w)
         return w
 
@@ -225,3 +267,10 @@ def make_world(database_url: str) -> Iterator[Any]:
 def world(make_world: Any) -> World:
     w: World = make_world()
     return w
+
+
+@pytest.fixture
+def site(world: World) -> Any:
+    from tests.api.site import Site
+
+    return Site(world)
