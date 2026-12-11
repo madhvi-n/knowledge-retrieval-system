@@ -12,7 +12,7 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 | --- | --- | --- |
 | 1 | Skeleton: repository layout, Docker Compose, Postgres models and migrations, health route, CI | ✅ Done |
 | 2 | Retrieval core: chunking, local FAISS + BM25 + RRF backend, rerank, answers with citations, CLI | ✅ Done |
-| 3 | Auth and permissions: login, sessions, two-step codes, users and teams, roles, collections and access | ⬜ Not started |
+| 3 | Auth and permissions: login, sessions, two-step codes, users and teams, roles, collections and access | ✅ Done |
 | 4 | Ingestion: uploads, file store, job queue, worker, parsers for all types, OCR, versioning | ⬜ Not started |
 | 5 | Ask API: NDJSON stream, conversations, permission-safe cache, fallback provider, abstention | ⬜ Not started |
 | 6 | UI part 1: shell, sidebar, Ask page, Sources panel, conversation list, composer, feedback | ⬜ Not started |
@@ -26,12 +26,32 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 
 ```bash
 cp .env.example .env
+echo "SECRET_KEY=$(openssl rand -hex 32)" >> .env
+echo "TOTP_ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')" >> .env
 docker compose up --build
+
+# create the first admin (asks for a password; there is no default account)
+docker compose run --rm api python -m api.users create-admin --email you@example.com --name "Your Name"
 ```
 
 - API: http://localhost:8000/api/health (docs at `/api/docs` outside production)
 - Web: http://localhost:5173
 - The `api` container applies migrations on start.
+
+## Sign-in and permissions
+
+Accounts live in the app. Admins invite users (the API returns a one-time setup link, shown once, valid 24 hours), give each a role, and group them into teams. Each collection lists who can read and who can edit it.
+
+| Role | Can |
+| --- | --- |
+| Reader | Read the collections they were granted (directly or through a team) |
+| Editor | Also edit collections they hold an edit grant on |
+| Admin | Everything, including users, teams, collections and access |
+
+- Passwords: at least 12 characters, not a common password, not containing your name or email. Stored with Argon2id.
+- Sessions: HttpOnly, Secure, SameSite=Strict cookie; 8 hours idle, 7 days at most. State-changing requests also need the `X-CSRF-Token` header (returned by sign-in and `GET /api/me`).
+- Five failed sign-ins lock the account for 15 minutes. Optional two-step codes from an authenticator app.
+- A collection a user cannot read looks exactly like one that does not exist (404). All access decisions are made in `api/permissions.py`.
 
 ## Try the retrieval core
 
@@ -67,6 +87,7 @@ Without `TEST_DATABASE_URL` the migration tests are skipped.
 ## Configure
 
 All settings come from environment variables (see `.env.example`). Never commit `.env`.
+Required: `SECRET_KEY` (at least 32 characters) and `TOTP_ENCRYPTION_KEY` (a Fernet key). The app will not start without them. Set `COOKIE_SECURE=false` only for plain-http local runs; production refuses to start with it off.
 Retrieval settings (chunk size, candidate counts, rerank, models and their allowed ranges) live in `core/settings.py` with the defaults from the build spec.
 In production (`APP_ENV=production`) the app refuses to start if `DEV_LOGIN` is on or `DATABASE_URL` / `REDIS_URL` are unset.
 
