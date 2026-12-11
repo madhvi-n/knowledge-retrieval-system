@@ -13,7 +13,7 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 | 1 | Skeleton: repository layout, Docker Compose, Postgres models and migrations, health route, CI | ✅ Done |
 | 2 | Retrieval core: chunking, local FAISS + BM25 + RRF backend, rerank, answers with citations, CLI | ✅ Done |
 | 3 | Auth and permissions: login, sessions, two-step codes, users and teams, roles, collections and access | ✅ Done |
-| 4 | Ingestion: uploads, file store, job queue, worker, parsers for all types, OCR, versioning | ⬜ Not started |
+| 4 | Ingestion: uploads, file store, job queue, worker, parsers for all types, OCR, versioning | ✅ Done |
 | 5 | Ask API: NDJSON stream, conversations, permission-safe cache, fallback provider, abstention | ⬜ Not started |
 | 6 | UI part 1: shell, sidebar, Ask page, Sources panel, conversation list, composer, feedback | ⬜ Not started |
 | 7 | UI part 2: Documents, document detail, Settings with history and estimate | ⬜ Not started |
@@ -53,6 +53,25 @@ Accounts live in the app. Admins invite users (the API returns a one-time setup 
 - Five failed sign-ins lock the account for 15 minutes. Optional two-step codes from an authenticator app.
 - A collection a user cannot read looks exactly like one that does not exist (404). All access decisions are made in `api/permissions.py`.
 
+## Documents and ingestion
+
+Editors upload files to collections they can edit; a worker reads them and makes them searchable.
+
+| Action | Route (editor of the collection) |
+| --- | --- |
+| Upload up to 20 files, 25 MB each | `POST /api/collections/{id}/documents` (multipart field `files`) |
+| Replace with a new version | `PUT /api/documents/{id}` (multipart field `file`) |
+| Re-index, or retry a failed file | `POST /api/documents/{id}/reindex` |
+| Remove (kept 30 days, hidden at once) | `DELETE /api/documents/{id}` |
+| Progress of every document in a collection | `GET /api/jobs?collection_id=...` |
+
+- **Supported:** PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), HTML, Markdown and plain text. The type is read from the file's content, not its name.
+- **What happens to a file:** checked and stored, then queued. The worker reads it in a locked-down subprocess (own process, no secrets, time and memory limits), recognises text on scanned PDF pages if text recognition is configured, splits it into passages, embeds them in batches and writes them to the search index. Only then does the new version replace the old one.
+- **Stages** shown by `/api/jobs`: reading, ocr, splitting, embedding, indexing, ready. A file that can't be used fails with a plain-English reason (damaged, password-protected, no text, too many pages, too slow) and can be retried with re-index. Temporary problems (the embedding service is down) are retried automatically 3 times first.
+- **Scanned PDFs** need Azure Document Intelligence (`DOCUMENT_INTELLIGENCE_ENDPOINT` and `DOCUMENT_INTELLIGENCE_KEY`). Without it, pages that have no text are left out and the document says so.
+- **Try it locally without a model key:** set `MODEL_PROVIDER=fake` in `.env` (stand-in embeddings, not a real model), `docker compose up --build`, upload through the API, and watch `docker compose logs -f worker`.
+- Files and the local search index live in the `appdata` volume (`/data/files`, `/data/index`). Azure Blob Storage and Service Bus replace the local file store and Postgres queue in milestone 10.
+
 ## Try the retrieval core
 
 Index files into a local folder (`.index/`) and ask questions. Needs no Docker or database.
@@ -88,6 +107,7 @@ Without `TEST_DATABASE_URL` the migration tests are skipped.
 
 All settings come from environment variables (see `.env.example`). Never commit `.env`.
 Required: `SECRET_KEY` (at least 32 characters) and `TOTP_ENCRYPTION_KEY` (a Fernet key). The app will not start without them. Set `COOKIE_SECURE=false` only for plain-http local runs; production refuses to start with it off.
+Ingestion settings (all optional, with defaults): `MODEL_PROVIDER` (`gemini` or `fake`), `FILE_STORE_DIR`, `INDEX_DIR`, `MAX_UPLOAD_MB` (25), `MAX_FILES_PER_UPLOAD` (20), `MAX_PAGES` (1000), `PARSE_TIMEOUT_SECONDS` (60), `PARSE_MEMORY_MB` (1024), `INGEST_MAX_ATTEMPTS` (3), `DELETED_RETENTION_DAYS` (30).
 Retrieval settings (chunk size, candidate counts, rerank, models and their allowed ranges) live in `core/settings.py` with the defaults from the build spec.
 In production (`APP_ENV=production`) the app refuses to start if `DEV_LOGIN` is on or `DATABASE_URL` / `REDIS_URL` are unset.
 
