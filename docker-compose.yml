@@ -1,0 +1,45 @@
+# Local run: docker compose up
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: retriv
+      POSTGRES_PASSWORD: retriv   # local development only
+      POSTGRES_DB: retriv
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U retriv"]
+      interval: 5s
+      retries: 10
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite
+    command: azurite-blob --blobHost 0.0.0.0
+    volumes: [azurite:/data]
+  api:
+    build: .
+    env_file: [.env.example]
+    command: sh -c "alembic upgrade head && uvicorn api.main:app --host 0.0.0.0 --port 8000"
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  worker:
+    build: .
+    env_file: [.env.example]
+    command: python -m worker.main
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  web:
+    build: web
+    ports: ["5173:80"]
+    depends_on: [api]
+volumes:
+  pgdata:
+  azurite:
