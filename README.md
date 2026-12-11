@@ -11,7 +11,7 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 | # | Milestone | Status |
 | --- | --- | --- |
 | 1 | Skeleton: repository layout, Docker Compose, Postgres models and migrations, health route, CI | ✅ Done |
-| 2 | Retrieval core: chunking, local FAISS + BM25 + RRF backend, rerank, answers with citations, CLI | ⬜ Not started |
+| 2 | Retrieval core: chunking, local FAISS + BM25 + RRF backend, rerank, answers with citations, CLI | ✅ Done |
 | 3 | Auth and permissions: login, sessions, two-step codes, users and teams, roles, collections and access | ⬜ Not started |
 | 4 | Ingestion: uploads, file store, job queue, worker, parsers for all types, OCR, versioning | ⬜ Not started |
 | 5 | Ask API: NDJSON stream, conversations, permission-safe cache, fallback provider, abstention | ⬜ Not started |
@@ -33,6 +33,22 @@ docker compose up --build
 - Web: http://localhost:5173
 - The `api` container applies migrations on start.
 
+## Try the retrieval core
+
+Index files into a local folder (`.index/`) and ask questions. Needs no Docker or database.
+
+```bash
+# Offline, no API key: a stand-in provider that quotes passages and cites them
+.venv/bin/python -m core.cli tests/fixtures/AI_QnA_Guide_Extended.pdf --provider fake \
+  --question "What is robotics in the context of AI?"
+
+# Real answers with Gemini: put GEMINI_API_KEY in .env, then
+uv run --env-file .env python -m core.cli path/to/file.pdf
+uv run --env-file .env python -m core.cli          # chat over the saved index
+```
+
+The CLI prints the passages it used with their meaning rank, keyword rank, relevance and how reranking moved them (`+1` = moved up one place), then the answer with `[n]` citations. Add `--no-rerank` to keep the merged order. Supported files: PDF, TXT, MD.
+
 ## Test
 
 ```bash
@@ -51,6 +67,7 @@ Without `TEST_DATABASE_URL` the migration tests are skipped.
 ## Configure
 
 All settings come from environment variables (see `.env.example`). Never commit `.env`.
+Retrieval settings (chunk size, candidate counts, rerank, models and their allowed ranges) live in `core/settings.py` with the defaults from the build spec.
 In production (`APP_ENV=production`) the app refuses to start if `DEV_LOGIN` is on or `DATABASE_URL` / `REDIS_URL` are unset.
 
 ## Dependencies
