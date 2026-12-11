@@ -1,4 +1,4 @@
-"""Plain readers for local experiments. The sandboxed parsers for uploads arrive in milestone 4."""
+"""Plain readers for local experiments (the CLI). Uploads go through the sandboxed readers in core/parsing/sandbox.py."""
 
 from pathlib import Path
 
