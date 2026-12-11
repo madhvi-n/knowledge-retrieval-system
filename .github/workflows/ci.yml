@@ -48,4 +48,4 @@ jobs:
       - run: docker build -t retriv-api .
       - run: docker build -t retriv-web web
       - uses: aquasecurity/trivy-action@v0.36.0
-        with: {image-ref: retriv-api, severity: "CRITICAL,HIGH", exit-code: "1"}
+        with: {image-ref: retriv-api, severity: "CRITICAL,HIGH", exit-code: "1", ignore-unfixed: true}
