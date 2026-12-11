@@ -10,7 +10,7 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 
 | # | Milestone | Status |
 | --- | --- | --- |
-| 1 | Skeleton: repository layout, Docker Compose, Postgres models and migrations, health route, CI | ✅ Done [^1] |
+| 1 | Skeleton: repository layout, Docker Compose, Postgres models and migrations, health route, CI | ✅ Done |
 | 2 | Retrieval core: chunking, local FAISS + BM25 + RRF backend, rerank, answers with citations, CLI | ⬜ Not started |
 | 3 | Auth and permissions: login, sessions, two-step codes, users and teams, roles, collections and access | ⬜ Not started |
 | 4 | Ingestion: uploads, file store, job queue, worker, parsers for all types, OCR, versioning | ⬜ Not started |
@@ -21,8 +21,6 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 | 9 | Admin pages: Collections, Quality, Usage, Audit; usage events and cost | ⬜ Not started |
 | 10 | Azure: search backend, Blob, Service Bus, Key Vault, telemetry, infrastructure as code, deploy and rollback workflows | ⬜ Not started |
 | 11 | Hardening: security suite, load test, accessibility audit, runbook | ⬜ Not started |
-
-[^1]: CI is green. `docker compose up` has not been run yet, because Docker isn't installed on the development machine.
 
 ## Run
 
