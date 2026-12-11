@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     parse_memory_mb: int = 1024
     ingest_max_attempts: int = 3
     deleted_retention_days: int = 30
+    # Asking (milestone 5)
+    fallback_provider: str = ""  # secondary answer provider (azure_openai or gemini); empty turns fallback off
+    fallback_model: str = ""  # the model or deployment the secondary uses
+    first_token_seconds: float = 10.0  # wait this long for a first word before using the secondary
+    azure_openai_endpoint: str = ""
+    azure_openai_key: str = ""
     document_intelligence_endpoint: str = ""  # Azure Document Intelligence, for scanned PDFs
     document_intelligence_key: str = ""
     argon2_memory_kib: int = 65536
@@ -64,6 +70,8 @@ class Settings(BaseSettings):
                 raise RuntimeError("COOKIE_SECURE must be on in production")
         if len(self.secret_key) < 32:
             raise RuntimeError("SECRET_KEY is required and must be at least 32 characters")
+        if self.fallback_provider and not self.fallback_model:
+            raise RuntimeError("FALLBACK_MODEL is required when FALLBACK_PROVIDER is set")
         if not self.totp_encryption_key:
             raise RuntimeError("TOTP_ENCRYPTION_KEY is required")
 

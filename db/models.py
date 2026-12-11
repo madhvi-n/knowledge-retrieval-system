@@ -177,6 +177,8 @@ class Conversation(Base):
     id: Mapped[uuid.UUID] = _pk()
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(300), default="New chat")
+    summary: Mapped[str | None] = mapped_column(Text)  # of the turns older than the memory window
+    summarised_count: Mapped[int] = mapped_column(Integer, default=0)  # how many old turns it covers
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
 

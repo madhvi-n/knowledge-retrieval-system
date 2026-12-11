@@ -1,0 +1,67 @@
+"""POST /ask: stream an answer as JSON lines (see api/streaming.py for the events)."""
+
+import uuid
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select
+
+from api import permissions
+from api.deps import Db, Reader
+from api.streaming import AskRun, ask_events
+from core.answer import Turn
+from db.models import Collection, Conversation, Message
+
+router = APIRouter()
+
+
+class AskIn(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    conversation_id: uuid.UUID | None = None
+    collection_ids: list[uuid.UUID] | None = None  # a subset of what the user can read
+    rerank: bool | None = None
+    regenerate: bool = False  # replace the last answer of the conversation with a new one
+
+
+@router.post("/ask")
+def ask(body: AskIn, auth: Reader, db: Db, request: Request) -> StreamingResponse:
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(422, "Type a question first.")
+    readable = permissions.readable_collections(db, auth.user)
+    chosen = set(body.collection_ids) if body.collection_ids is not None else readable
+    if not chosen <= readable:
+        raise permissions.NotVisible  # a collection you cannot read looks like one that does not exist
+    names = dict(db.execute(select(Collection.id, Collection.name).where(Collection.id.in_(chosen))).all())
+    allowed = {str(i): n for i, n in names.items()}
+
+    if body.conversation_id is not None:
+        conversation = db.get(Conversation, body.conversation_id)
+        if conversation is None or conversation.user_id != auth.user.id:
+            raise permissions.NotVisible
+    else:
+        conversation = Conversation(user_id=auth.user.id, title=" ".join(question.split())[:60])
+        db.add(conversation)
+        db.flush()
+    messages = list(
+        db.scalars(
+            select(Message).where(Message.conversation_id == conversation.id).order_by(Message.created_at, Message.id)
+        )
+    )
+    if body.regenerate:
+        while messages and messages[-1].role == "assistant":
+            db.execute(delete(Message).where(Message.id == messages.pop().id))
+        if messages and messages[-1].role == "user":
+            db.execute(delete(Message).where(Message.id == messages.pop().id))
+    history = [Turn(m.role, m.text) for m in messages]
+    db.add(Message(conversation_id=conversation.id, role="user", text=question))
+    conversation.updated_at = request.app.state.clock()
+    db.commit()
+
+    run = AskRun(auth.user.id, conversation.id, question, allowed, history, body.rerank)
+    return StreamingResponse(
+        ask_events(request.app.state, run),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
