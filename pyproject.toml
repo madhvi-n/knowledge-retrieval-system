@@ -1,0 +1,22 @@
+[project]
+name = "knowledge-retrieval-system"
+version = "0.1.0"
+description = "A production-oriented knowledge base that combines BM25 keyword search, vector retrieval, reranking, and RAG to deliver context-aware answers."
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["db/migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = []
+exclude = ["db/migrations/versions"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
