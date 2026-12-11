@@ -15,6 +15,11 @@ EMBED_BATCH = 32
 _NAMESPACE = uuid.UUID("6f1c3c0e-8f5a-4c55-9a53-0d2b4f6a7e11")
 
 
+def chunk_id(scope_id: str, ordinal: int) -> str:
+    """Stable passage id: the same document (or version) indexed again gets the same ids."""
+    return str(uuid.uuid5(_NAMESPACE, f"{scope_id}:{ordinal}"))
+
+
 @dataclass
 class Retrieved:
     """Emitted once, before the answer text: what was found and what was kept."""
@@ -40,7 +45,7 @@ def index_pages(
         vectors = provider.embed([p.text for p in batch], model=settings.embedding_model, dim=settings.embedding_dim)
         chunks = [
             Chunk(
-                id=str(uuid.uuid5(_NAMESPACE, f"{document_id}:{p.ordinal}")),
+                id=chunk_id(document_id, p.ordinal),
                 collection_id=collection_id,
                 document_id=document_id,
                 document_name=document_name,

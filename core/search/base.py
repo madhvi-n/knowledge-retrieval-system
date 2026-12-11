@@ -21,6 +21,7 @@ class Chunk:
     ordinal: int
     text: str
     token_count: int
+    version_id: str = ""  # the document version this passage came from
 
 
 @dataclass
@@ -52,6 +53,10 @@ class SearchBackend(ABC):
     @abstractmethod
     def delete_document(self, document_id: str) -> int:
         """Remove every passage of a document; returns how many were removed."""
+
+    @abstractmethod
+    def delete_version(self, version_id: str) -> int:
+        """Remove the passages of one document version; returns how many were removed."""
 
     @abstractmethod
     def count(self, allowed_collection_ids: Collection[str]) -> int:

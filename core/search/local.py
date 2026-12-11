@@ -7,7 +7,7 @@ scores. Indexes are saved as JSON plus a .npy file; nothing is pickled.
 
 import json
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict
 from pathlib import Path
 
@@ -54,7 +54,13 @@ class LocalBackend(SearchBackend):
         self._changed()
 
     def delete_document(self, document_id: str) -> int:
-        keep = [i for i, c in enumerate(self._chunks) if c.document_id != document_id]
+        return self._remove(lambda c: c.document_id == document_id)
+
+    def delete_version(self, version_id: str) -> int:
+        return self._remove(lambda c: c.version_id == version_id)
+
+    def _remove(self, matches: Callable[[Chunk], bool]) -> int:
+        keep = [i for i, c in enumerate(self._chunks) if not matches(c)]
         removed = len(self._chunks) - len(keep)
         if removed:
             self._chunks = [self._chunks[i] for i in keep]

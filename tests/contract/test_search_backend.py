@@ -1,5 +1,7 @@
 """Every SearchBackend must pass this suite. Add new backends to BACKENDS."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -93,6 +95,19 @@ def test_delete_document_removes_its_passages(make) -> None:  # type: ignore[no-
     assert backend.count({"hr"}) == 1
     assert all(h.chunk.document_id != "leave.pdf" for h in search(backend, "annual leave", {"hr"}))
     assert backend.delete_document("leave.pdf") == 0
+
+
+def test_delete_version_removes_only_that_version(make) -> None:  # type: ignore[no-untyped-def]
+    backend = make()
+    old = replace(make_chunk("old-1", "hr", "policy.pdf", "Remote work is allowed two days a week."), version_id="v1")
+    new = replace(make_chunk("new-1", "hr", "policy.pdf", "Remote work is allowed three days a week."), version_id="v2")
+    backend.add([old, new], PROVIDER.embed([old.text, new.text], model="m", dim=DIM))
+    before = backend.index_version
+    assert backend.delete_version("v1") == 1
+    assert backend.index_version > before
+    ids = {h.chunk.id for h in search(backend, "remote work days", {"hr"})}
+    assert "new-1" in ids and "old-1" not in ids
+    assert backend.delete_version("v1") == 0
 
 
 def test_index_version_changes_on_add(make) -> None:  # type: ignore[no-untyped-def]
