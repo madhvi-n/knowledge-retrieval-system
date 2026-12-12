@@ -92,10 +92,8 @@ class Actor:
 def _ensure_schema(url: str) -> None:
     engine = create_engine(url)
     inspector = inspect(engine)
-    cols = (
-        {c["name"] for c in inspector.get_columns("conversations")} if inspector.has_table("conversations") else set()
-    )
-    if "summarised_count" not in cols:  # the newest column; an older schema is rebuilt from the migrations
+    cols = {c["name"] for c in inspector.get_columns("collections")} if inspector.has_table("collections") else set()
+    if "monthly_budget_usd" not in cols:  # the newest column; an older schema is rebuilt from the migrations
         with engine.begin() as c:
             c.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
         subprocess.run(

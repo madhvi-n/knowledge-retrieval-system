@@ -4,26 +4,47 @@ from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from api import permissions
+from api import budget, permissions
 from api.audit import audit
 from api.deps import Admin, Db, Reader, client_ip
-from api.schemas import AccessIn, CollectionIn, CollectionOut, Grantees
+from api.schemas import AccessIn, CollectionIn, CollectionOut, CollectionPatch, Grantees
 from db.models import Collection, CollectionAccess, Team, User
 
 router = APIRouter()
 
 
+def _out(c: Collection, *, can_edit: bool, spent: float | None = None) -> CollectionOut:
+    return CollectionOut(
+        id=c.id,
+        name=c.name,
+        description=c.description,
+        can_edit=can_edit,
+        monthly_budget_usd=c.monthly_budget_usd,
+        spent_usd=None if spent is None else round(spent, 4),
+    )
+
+
 @router.get("/collections")
-def list_collections(auth: Reader, db: Db) -> list[CollectionOut]:
+def list_collections(auth: Reader, db: Db, request: Request) -> list[CollectionOut]:
     readable = permissions.readable_collections(db, auth.user)
     editable = permissions.editable_collections(db, auth.user)
-    rows = db.scalars(select(Collection).where(Collection.id.in_(readable)).order_by(Collection.name))
-    return [CollectionOut(id=c.id, name=c.name, description=c.description, can_edit=c.id in editable) for c in rows]
+    rows = list(db.scalars(select(Collection).where(Collection.id.in_(readable)).order_by(Collection.name)))
+    spent = (
+        budget.spent_this_month(db, [c.id for c in rows], request.app.state.clock())
+        if auth.user.role == "admin"
+        else {}
+    )
+    return [_out(c, can_edit=c.id in editable, spent=spent.get(c.id)) for c in rows]
 
 
 @router.post("/collections", status_code=201)
 def create_collection(body: CollectionIn, auth: Admin, db: Db, request: Request) -> CollectionOut:
-    collection = Collection(name=body.name.strip(), description=body.description, created_by=auth.user.id)
+    collection = Collection(
+        name=body.name.strip(),
+        description=body.description,
+        monthly_budget_usd=body.monthly_budget_usd,
+        created_by=auth.user.id,
+    )
     db.add(collection)
     try:
         db.flush()
@@ -39,7 +60,43 @@ def create_collection(body: CollectionIn, auth: Admin, db: Db, request: Request)
         ip=client_ip(request),
     )
     db.commit()
-    return CollectionOut(id=collection.id, name=collection.name, description=collection.description, can_edit=True)
+    return _out(collection, can_edit=True, spent=0.0)
+
+
+@router.patch("/collections/{collection_id}")
+def update_collection(
+    collection_id: uuid.UUID, body: CollectionPatch, auth: Admin, db: Db, request: Request
+) -> CollectionOut:
+    collection = permissions.get_collection(db, auth.user, collection_id)
+    sent = body.model_fields_set
+    changed: list[str] = []
+    if "name" in sent and body.name is not None and body.name.strip() != collection.name:
+        collection.name = body.name.strip()
+        changed.append("name")
+    if "description" in sent and body.description != collection.description:
+        collection.description = body.description
+        changed.append("description")
+    if "monthly_budget_usd" in sent and body.monthly_budget_usd != collection.monthly_budget_usd:
+        collection.monthly_budget_usd = body.monthly_budget_usd
+        changed.append("monthly_budget_usd")
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A collection with that name already exists.") from None
+    if changed:
+        audit(
+            db,
+            "collection_updated",
+            user_id=auth.user.id,
+            target_type="collection",
+            target_id=collection.id,
+            ip=client_ip(request),
+            details={"fields": changed},
+        )
+    db.commit()
+    spent = budget.spent_this_month(db, [collection.id], request.app.state.clock())[collection.id]
+    return _out(collection, can_edit=True, spent=spent)
 
 
 def _access(db: Db, collection_id: uuid.UUID) -> AccessIn:

@@ -12,6 +12,7 @@ from api.backends import build_file_store, build_index, build_queue
 from api.cache import AnswerCache, MemoryCache, RedisCache
 from api.config import Settings, get_settings
 from api.deps import OriginCheckMiddleware
+from api.guards import HostAllowlistMiddleware, SecurityHeadersMiddleware
 from api.index import IndexView
 from api.models import ModelHub
 from api.permissions import NotVisible
@@ -119,7 +120,10 @@ def create_app(
     app.state.queue = queue or build_queue(settings, app.state.sessionmaker, app.state.clock)
 
     app.add_middleware(OriginCheckMiddleware)
+    app.add_middleware(HostAllowlistMiddleware, hosts=settings.hosts)
     app.add_middleware(RequestContextMiddleware)
+    # Outermost, so even a refused request carries the security headers.
+    app.add_middleware(SecurityHeadersMiddleware, production=settings.is_production, docs=not settings.is_production)
 
     @app.exception_handler(NotVisible)
     async def _not_visible(_: Request, __: NotVisible) -> JSONResponse:

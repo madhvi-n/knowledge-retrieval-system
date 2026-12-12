@@ -3,7 +3,6 @@
 import logging
 import time
 from abc import ABC, abstractmethod
-from collections import defaultdict
 from typing import Any
 
 log = logging.getLogger("retriv.ratelimit")
@@ -18,14 +17,19 @@ class RateLimiter(ABC):
 class MemoryRateLimiter(RateLimiter):
     def __init__(self, clock: Any = time.time):
         self._clock = clock
-        self._counts: dict[tuple[str, str, int], int] = defaultdict(int)
+        # (name, key, window number) -> [hits, time after which the counter can be forgotten]
+        self._counts: dict[tuple[str, str, int], list[float]] = {}
 
     def allow(self, name: str, key: str, limit: int, window_seconds: int) -> bool:
-        window = int(self._clock() // window_seconds)
-        for old in [k for k in self._counts if k[2] < window - 1]:
-            del self._counts[old]
-        self._counts[(name, key, window)] += 1
-        return self._counts[(name, key, window)] <= limit
+        now = self._clock()
+        window = int(now // window_seconds)
+        # Each counter lives for its own window (and one more), whatever the other windows are: a daily
+        # counter must survive the per-minute checks that happen in between.
+        for stale in [k for k, (_, expires) in self._counts.items() if expires < now]:
+            del self._counts[stale]
+        entry = self._counts.setdefault((name, key, window), [0, (window + 2) * window_seconds])
+        entry[0] += 1
+        return entry[0] <= limit
 
 
 class RedisRateLimiter(RateLimiter):

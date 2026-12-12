@@ -7,7 +7,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
-from api import permissions
+from api import budget, guards, permissions
 from api.deps import Db, Reader
 from api.streaming import AskRun, ask_events
 from core import telemetry
@@ -30,12 +30,25 @@ def ask(body: AskIn, auth: Reader, db: Db, request: Request) -> StreamingRespons
     question = body.question.strip()
     if not question:
         raise HTTPException(422, "Type a question first.")
+    cfg = request.app.state.settings
+    guards.limit(request, "ask-minute", str(auth.user.id), cfg.questions_per_minute, 60)
+    guards.limit(request, "ask-day", str(auth.user.id), cfg.questions_per_day, 86400)
     with telemetry.span("permissions") as permission_span:
         readable = permissions.readable_collections(db, auth.user)
         permission_span.set_attribute("readable_collections", len(readable))
     chosen = set(body.collection_ids) if body.collection_ids is not None else readable
     if not chosen <= readable:
         raise permissions.NotVisible  # a collection you cannot read looks like one that does not exist
+    over = budget.exhausted(db, list(chosen), request.app.state.clock())
+    if over:
+        raise HTTPException(
+            429,
+            detail={
+                "code": "budget_reached",
+                "message": f"This month's budget for {', '.join(over)} has been used up. "
+                "An admin can raise it, or you can ask about other collections.",
+            },
+        )
     names = dict(db.execute(select(Collection.id, Collection.name).where(Collection.id.in_(chosen))).all())
     allowed = {str(i): n for i, n in names.items()}
 

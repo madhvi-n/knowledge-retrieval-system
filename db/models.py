@@ -92,6 +92,7 @@ class Collection(Base):
     id: Mapped[uuid.UUID] = _pk()
     name: Mapped[str] = mapped_column(String(200), unique=True)
     description: Mapped[str | None] = mapped_column(Text)
+    monthly_budget_usd: Mapped[float | None] = mapped_column(Float)  # new questions stop when this is spent
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = _now()
 

@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from api import permissions
+from api import guards, permissions
 from api.audit import audit
 from api.deps import Db, Editor, Reader, client_ip, now_utc
 from core.files import FileNotInStore, FileStore
@@ -144,6 +144,7 @@ def upload_documents(
     db: Db,
     request: Request,
 ) -> list[UploadResult]:
+    guards.limit(request, "changes", str(auth.user.id), request.app.state.settings.changes_per_minute, 60)
     permissions.get_collection(db, auth.user, collection_id, edit=True)
     settings = request.app.state.settings
     if len(files) > settings.max_files_per_upload:
@@ -307,6 +308,7 @@ def _document_to_change(db: Session, auth_user: User, document_id: uuid.UUID) ->
 def replace_document(
     document_id: uuid.UUID, file: Annotated[UploadFile, File()], auth: Editor, db: Db, request: Request
 ) -> UploadResult:
+    guards.limit(request, "changes", str(auth.user.id), request.app.state.settings.changes_per_minute, 60)
     document = _document_to_change(db, auth.user, document_id)
     if document.status in IN_FLIGHT:
         raise HTTPException(409, BUSY)

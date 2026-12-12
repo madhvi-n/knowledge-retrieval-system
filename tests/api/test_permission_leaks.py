@@ -119,7 +119,7 @@ def test_other_collections_never_appear_anywhere_in_a_response(org: Org) -> None
     actor = org.world.login(org.reader_a)
     for url in ("/me", "/collections", f"/collections/{org.a}/documents", f"/documents/{org.doc_a}", "/status"):
         text = actor.get(url).text
-        assert "Finance" not in text and "Legal" not in text and "budget" not in text and "contracts" not in text
+        assert "Finance" not in text and "Legal" not in text and "budget.xlsx" not in text and "contracts" not in text
 
 
 @pytest.mark.parametrize("who", ["reader_a", "editor_a", "nobody", "team_reader"])

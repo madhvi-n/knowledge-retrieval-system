@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from api import guards
 from api.audit import audit
 from api.deps import Admin, Db, client_ip
 from api.routes.documents import IN_FLIGHT, newest_version, start_reindex
@@ -188,6 +189,7 @@ def estimate(body: SettingsIn, auth: Admin, db: Db, request: Request) -> dict[st
 
 @router.put("/settings")
 def save_settings(body: SettingsIn, auth: Admin, db: Db, request: Request) -> dict[str, Any]:
+    guards.limit(request, "changes", str(auth.user.id), request.app.state.settings.changes_per_minute, 60)
     old, new = _merged(db, body, request)
     return _save(db, request, auth.user, old, new, body.confirm_reindex)
 
@@ -218,6 +220,7 @@ def history(auth: Admin, db: Db, request: Request) -> list[dict[str, Any]]:
 
 @router.post("/settings/history/{history_id}/revert")
 def revert(history_id: uuid.UUID, body: RevertIn, auth: Admin, db: Db, request: Request) -> dict[str, Any]:
+    guards.limit(request, "changes", str(auth.user.id), request.app.state.settings.changes_per_minute, 60)
     target = db.get(SettingsHistory, history_id)
     if target is None:
         raise HTTPException(404, "Not found.")

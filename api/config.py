@@ -21,6 +21,11 @@ class Settings(BaseSettings):
 
     cookie_secure: bool = True  # set COOKIE_SECURE=false only for plain-http local runs
     allowed_origins: str = ""  # comma-separated extra origins allowed to send state-changing requests
+    allowed_hosts: str = ""  # comma-separated Host names this API answers to (a leading *. matches subdomains)
+    # Per-user limits (0 turns one off).
+    questions_per_minute: int = 20
+    questions_per_day: int = 500
+    changes_per_minute: int = 6  # uploads, replacements and settings changes together
 
     session_idle_hours: int = 8
     session_absolute_days: int = 7
@@ -97,6 +102,10 @@ class Settings(BaseSettings):
         return self.app_env == "production"
 
     @property
+    def hosts(self) -> set[str]:
+        return {h.strip().lower() for h in self.allowed_hosts.split(",") if h.strip()}
+
+    @property
     def origins(self) -> set[str]:
         return {o.strip().rstrip("/") for o in self.allowed_origins.split(",") if o.strip()}
 
@@ -110,6 +119,8 @@ class Settings(BaseSettings):
                     raise RuntimeError(f"{name.upper()} is required in production")
             if not self.cookie_secure:
                 raise RuntimeError("COOKIE_SECURE must be on in production")
+            if not self.hosts:
+                raise RuntimeError("ALLOWED_HOSTS is required in production")
         if len(self.secret_key) < 32:
             raise RuntimeError("SECRET_KEY is required and must be at least 32 characters")
         if self.fallback_provider and not self.fallback_model:

@@ -166,3 +166,13 @@ Choices made where the spec was ambiguous. Newest last.
 - **Production deploys the digests staging ran.** The tag workflow refuses a commit that was never built, and requires CI (including the eval gate) to have passed on that exact commit.
 - **No FastAPI auto-instrumentation package.** It is a pre-release dependency; the spans the spec names are created by hand in `core/telemetry.py` and the code, which also lets the app drop any attribute that could carry text.
 - **Not done:** deployment to real Azure, a private network for Postgres, and private endpoints for the other services.
+
+## Milestone 11: hardening
+
+- **Gaps found by auditing the security table, now closed:** the API and web server sent no security headers; there was no host allowlist; only sign-in was rate limited (not asking, uploads or settings changes); and there was no collection budget. Each is now enforced and tested (`docs/security.md` maps every requirement to its code and test).
+- **Limits are fixed windows per person:** a minute for asking and for changes, a day for the daily cap. A fixed window allows a short burst at a window boundary; that is accepted for simplicity. The in-memory limiter used in tests had a bug where checks of one window size deleted counters of another; it now expires each counter on its own schedule (Redis, used in production, never had it).
+- **A budget blocks a question when any collection it would search is used up.** The user can narrow the scope or an admin can raise the budget. Spending is this month's usage events, split evenly when one answer searched several collections. It is an estimate (token counts and prices are placeholders), so treat a budget as a brake, not a bill.
+- **The web policy allows inline styles** because the interface sets a few `style` attributes; scripts are never inline. API responses get the strictest policy since they are only JSON.
+- **`python -m api.reindex` rebuilds the search index** from Postgres and the stored files, for restores.
+- **The load test measures the app, not a model vendor** when run against the offline stand-in, and the 15-minute target against real models has not been run.
+- **Not an audit by an outside party**; the accessibility check is automated axe checks plus keyboard-only tests, not a screen-reader session with real users.

@@ -77,6 +77,15 @@ class TeamOut(BaseModel):
 class CollectionIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
+    monthly_budget_usd: float | None = Field(default=None, ge=0, le=1_000_000)
+
+
+class CollectionPatch(BaseModel):
+    """Only the fields that are sent change; send `monthly_budget_usd: null` to remove the budget."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    monthly_budget_usd: float | None = Field(default=None, ge=0, le=1_000_000)
 
 
 class CollectionOut(BaseModel):
@@ -84,6 +93,8 @@ class CollectionOut(BaseModel):
     name: str
     description: str | None
     can_edit: bool
+    monthly_budget_usd: float | None = None
+    spent_usd: float | None = None  # this month's estimate; shown to admins only
 
 
 class Grantees(BaseModel):

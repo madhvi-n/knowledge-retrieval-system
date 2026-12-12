@@ -1,6 +1,7 @@
 # Running Retriv on Azure
 
-This page explains what runs where, how to set it up once, and what the pipeline does after that.
+This page explains what runs where, how to set it up once, and what the pipeline does after that. Read
+[runbook.md](runbook.md) for day-to-day operation (deploy, roll back, restore, alerts).
 
 **What has been verified.** The templates compile (`az bicep build`, checked in CI), the workflows pass
 `actionlint`, and every Azure client is tested against a stand-in or an emulator: Blob Storage against the
