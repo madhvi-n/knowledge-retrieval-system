@@ -114,3 +114,124 @@ export interface StoredMessage {
 export interface StoredConversation extends ConversationSummary {
   messages: StoredMessage[];
 }
+
+// ---- documents ----
+
+export type DocStatus = "queued" | "processing" | "ready" | "failed";
+
+export interface DocRow {
+  id: string;
+  name: string;
+  status: DocStatus;
+  error: string | null;
+  pages: number | null;
+  chunks: number | null;
+  mime_type: string | null;
+  size_bytes: number | null;
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export interface JobRow {
+  id: string;
+  document_id: string;
+  document_name: string;
+  state: "queued" | "processing" | "done" | "failed";
+  stage: string | null;
+  progress: number;
+  attempts: number;
+  error: string | null;
+}
+
+export interface UploadResult {
+  name: string;
+  status: "queued" | "skipped" | "rejected";
+  document_id: string | null;
+  reason: string | null;
+}
+
+export interface Passage {
+  id: string;
+  ordinal: number;
+  page: number | null;
+  heading_path: string | null;
+  token_count: number;
+  text: string | null;
+  muted: [number, number][];
+}
+
+export interface VersionRow {
+  id: string;
+  size_bytes: number;
+  mime_type: string;
+  pages: number | null;
+  chunks: number | null;
+  uploaded_by_name: string | null;
+  uploaded_at: string;
+  replaced_at: string | null;
+}
+
+export interface DocDetail {
+  id: string;
+  collection_id: string;
+  name: string;
+  status: DocStatus;
+  error: string | null;
+  current_version_id: string | null;
+  pages: number | null;
+  can_edit: boolean;
+  passages: Passage[];
+  versions: VersionRow[];
+}
+
+// ---- settings ----
+
+export type SettingValue = number | boolean | string;
+
+export interface FieldInfo {
+  name: string;
+  default: SettingValue;
+  min?: number;
+  max?: number;
+  choices?: SettingValue[];
+  needs_reindex: boolean;
+}
+
+export interface SettingsData {
+  settings: Record<string, SettingValue>;
+  system_prompt: string;
+  default_system_prompt: string;
+  fields: FieldInfo[];
+  answer_models: string[] | null;
+  embedding_models: string[] | null;
+}
+
+export interface Estimate {
+  changed: string[];
+  needs_reindex: boolean;
+  documents: number;
+  passages_now: number;
+  passages_after: number;
+  tokens_to_embed: number;
+  cost_usd: number;
+  minutes: number;
+  assumptions: { usd_per_million_tokens: number; tokens_per_minute: number };
+}
+
+export interface HistoryRow {
+  id: string;
+  changed_at: string;
+  changed_by: string | null;
+  changes: { field: string; from: SettingValue | null; to: SettingValue | null }[];
+}
+
+// ---- account ----
+
+export interface SessionInfo {
+  id: string;
+  created_at: string;
+  last_seen_at: string;
+  ip: string | null;
+  user_agent: string | null;
+  current: boolean;
+}

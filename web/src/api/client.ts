@@ -5,6 +5,7 @@ export class ApiError extends Error {
     public status: number,
     message: string,
     public code?: string,
+    public detail?: Record<string, unknown>, // the server's structured detail, when it sent one
   ) {
     super(message);
   }
@@ -30,6 +31,7 @@ export function setUnauthorizedHandler(fn: (message: string) => void): void {
 export async function errorFrom(res: Response): Promise<ApiError> {
   let message = GENERIC;
   let code: string | undefined;
+  let detail: Record<string, unknown> | undefined;
   try {
     const body = await res.json();
     const d = body?.detail;
@@ -37,12 +39,13 @@ export async function errorFrom(res: Response): Promise<ApiError> {
     else if (d && typeof d.message === "string") {
       message = d.message;
       code = d.code;
+      detail = d;
     } else if (Array.isArray(d) && d.length) message = "Check what you entered and try again.";
   } catch {
     /* not JSON */
   }
   if (res.status === 401) onUnauthorized(message);
-  return new ApiError(res.status, message, code);
+  return new ApiError(res.status, message, code, detail);
 }
 
 export function jsonHeaders(): Record<string, string> {
