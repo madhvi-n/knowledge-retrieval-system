@@ -101,6 +101,7 @@ def get_conversation(conversation_id: uuid.UUID, auth: Reader, db: Db, request: 
         by_message.setdefault(s.message_id, []).append(
             {
                 "n": s.n,
+                "chunk_id": str(s.chunk_id) if shown else None,
                 "cited": s.cited,
                 "available": shown,
                 "document": chunk.document_name if shown and chunk else None,

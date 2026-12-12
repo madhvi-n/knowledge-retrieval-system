@@ -58,7 +58,13 @@ def test_a_conversation_comes_back_with_messages_sources_and_feedback(ready: Sit
     assert answer["feedback"] == "up" and answer["model"] == done["model"] and answer["abstained"] is False
     first = answer["sources"][0]
     assert first["available"] and first["document"] == "policy.docx" and "twenty five days" in first["text"]
-    assert first["n"] == 1 and first["cited"] and first["scores"]["rrf_score"] > 0 and first["fused_rank"] >= 1
+    assert (
+        first["chunk_id"]
+        and first["n"] == 1
+        and first["cited"]
+        and first["scores"]["rrf_score"] > 0
+        and first["fused_rank"] >= 1
+    )
 
 
 def test_nobody_else_can_see_a_conversation_not_even_an_admin(ready: Site) -> None:
@@ -84,7 +90,12 @@ def test_sources_of_an_old_answer_are_hidden_once_access_is_lost(ready: Site) ->
     assert answer["text"] == done["text"]  # their own conversation stays
     for source in answer["sources"]:
         assert source["available"] is False
-        assert source["text"] is None and source["document"] is None and source["highlight"] is None
+        assert (
+            source["text"] is None
+            and source["document"] is None
+            and source["highlight"] is None
+            and source["chunk_id"] is None
+        )
         assert "twenty five days" not in str(source)
 
 

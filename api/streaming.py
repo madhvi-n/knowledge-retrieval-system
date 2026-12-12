@@ -167,6 +167,9 @@ def _memory_summary(state: Any, db: Session, run: AskRun, provider: Any) -> str 
 def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
     started = time.perf_counter()
 
+    def ev(name: str, **fields: Any) -> bytes:
+        return event(name, conversation_id=run.conversation_id, **fields)
+
     def elapsed() -> int:
         return int((time.perf_counter() - started) * 1000)
 
@@ -184,7 +187,7 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
             cached = state.cache.get(key)
             pairs = {(s["document_id"], s["version_id"]) for s in cached["sources"]} if cached else set()
             if cached and pairs <= _current(db, pairs):
-                yield event("sources", passages=cached["sources"])
+                yield ev("sources", passages=cached["sources"])
                 yield event(
                     "notice", kind="cached", message="This answer was reused from an earlier identical question."
                 )
@@ -194,8 +197,8 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
                     model=cached["model"], provider=cached["provider"], cached=True, abstained=False,
                     latency_ms=elapsed(), ttft_ms=elapsed(), now=state.clock(),
                 )  # fmt: skip
-                yield event(
-                    "done", message_id=message_id, conversation_id=run.conversation_id, cited=cached["cited"],
+                yield ev(
+                    "done", message_id=message_id, cited=cached["cited"],
                     model=cached["model"], provider=cached["provider"], latency_ms=elapsed(), ttft_ms=elapsed(),
                     abstained=False, text=cached["text"],
                     highlights={str(s["n"]): s["highlight"] for s in cached["sources"] if s["highlight"]},
@@ -204,30 +207,30 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
 
         passages: list[SearchHit] = []
         if run.allowed:
-            yield event("stage", stage="searching_meaning")
+            yield ev("stage", stage="searching_meaning")
             try:
                 vector = state.models.embedder().embed(
                     [run.question], model=retrieval.embedding_model, dim=retrieval.embedding_dim
                 )[0]
             except Exception as e:  # noqa: BLE001
                 log.error("embed_failed error=%s", type(e).__name__)
-                yield event("error", code="search_unavailable", message=SEARCH_DOWN)
+                yield ev("error", code="search_unavailable", message=SEARCH_DOWN)
                 return
-            yield event("stage", stage="searching_keywords")
+            yield ev("stage", stage="searching_keywords")
             with state.index.lock:
                 hits = backend.hybrid(
                     run.question, vector, list(run.allowed), retrieval.top_k_dense, retrieval.top_k_sparse,
                     retrieval.top_k_fused, retrieval.rrf_k,
                 )  # fmt: skip
-            yield event("stage", stage="merging")
+            yield ev("stage", stage="merging")
             passages = select_passages(
                 current_hits(db, hits), vector, rerank=do_rerank,
                 threshold=retrieval.relevance_threshold, top_k=retrieval.top_k_final,
             )  # fmt: skip
         sources = [source_dict(h.final_rank or n, h) for n, h in enumerate(passages, start=1)]
-        yield event("sources", passages=sources)
+        yield ev("sources", passages=sources)
 
-        yield event("stage", stage="writing")
+        yield ev("stage", stage="writing")
         provider = state.models.answerer()
         summary = _memory_summary(state, db, run, provider) if passages else None
         text, notified, ttft = "", False, None
@@ -251,7 +254,7 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
                     result = item.result
         except Exception as e:  # noqa: BLE001
             log.error("answer_failed error=%s", type(e).__name__)
-            yield event("error", code="answer_unavailable", message=ANSWER_DOWN)
+            yield ev("error", code="answer_unavailable", message=ANSWER_DOWN)
             return
         assert result is not None
         text = result.text
@@ -274,8 +277,8 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
                 },
                 ttl,
             )
-        yield event(
-            "done", message_id=message_id, conversation_id=run.conversation_id, cited=result.cited,
+        yield ev(
+            "done", message_id=message_id, cited=result.cited,
             model=result.model, provider=result.provider, latency_ms=elapsed(), ttft_ms=ttft,
             abstained=result.abstained, text=text,
             highlights={str(s["n"]): s["highlight"] for s in sources if s["highlight"]},

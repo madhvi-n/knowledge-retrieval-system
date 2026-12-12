@@ -45,6 +45,18 @@ def test_events_arrive_in_the_documented_order(ready: Site) -> None:
     assert order[stage_positions[3] - 1] == "sources"
 
 
+def test_every_event_but_the_text_names_the_conversation(ready: Site) -> None:
+    """The client keeps its place in a new chat even if the answer fails before `done`."""
+    evs = ask(ready.as_(ready.reader), QUESTION)
+    ids = {e["conversation_id"] for e in evs if e["event"] != "delta"}
+    assert len(ids) == 1
+    failing = Chat()
+    failing.error = RuntimeError("down")
+    ready.world.hub._primary = failing
+    failed = ask(ready.as_(ready.reader), "another question about expenses")
+    assert of(failed, "error")[0]["conversation_id"] and len({e["conversation_id"] for e in of(failed, "stage")}) == 1
+
+
 def test_sources_carry_what_the_panel_needs(ready: Site) -> None:
     evs = ask(ready.as_(ready.reader), QUESTION)
     (sources,) = of(evs, "sources")
