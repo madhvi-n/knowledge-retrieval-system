@@ -11,6 +11,7 @@ import { ConversationList } from "./ConversationList";
 import { SourcesPanel } from "./SourcesPanel";
 import { TurnView } from "./TurnView";
 import { useAsk } from "./useAsk";
+import { track } from "../../analytics";
 
 const wide = () => typeof matchMedia === "function" && matchMedia("(min-width: 1024px)").matches;
 
@@ -70,6 +71,7 @@ export function Ask() {
   }, [doneKey]);
 
   const send = (question: string) => {
+    track("question_asked", { collections: scope.length, follow_up: turns.length > 0 });
     pinned.current = true;
     void ask.send(question, { collectionIds: scope });
   };
@@ -141,8 +143,8 @@ export function Ask() {
                 turn={t}
                 isLast={i === turns.length - 1}
                 selected={selected?.key === t.key ? selected.n : null}
-                onCite={(n) => select(t.key, n)}
-                onRated={(r) => ask.setFeedback(t.key, r)}
+                onCite={(n) => { track("citation_opened", { n }); select(t.key, n); }}
+                onRated={(r) => { track("feedback_given", { rating: r === "up" ? "up" : "down" }); ask.setFeedback(t.key, r); }}
                 onRetry={() => void ask.regenerate({ collectionIds: scope })}
                 onDismiss={ask.dismissError}
                 onRegenerate={() => void ask.regenerate({ collectionIds: scope })}
@@ -153,9 +155,9 @@ export function Ask() {
         </div>
         <div className="sr-only" aria-live="polite" role="status">{announcement}</div>
 
-        <Composer collections={me?.readable_collections ?? []} scope={scope} onScope={setScope} busy={ask.busy} onSend={send} onStop={ask.stop} />
+        <Composer collections={me?.readable_collections ?? []} scope={scope} onScope={(ids) => { track("scope_changed", { collections: ids.length }); setScope(ids); }} busy={ask.busy} onSend={send} onStop={ask.stop} />
       </div>
-      <SourcesPanel turn={active} selected={selected && active?.key === selected.key ? selected.n : null} onSelect={(n) => active && select(active.key, n)} open={panelOpen} onClose={() => setPanelOpen(false)} />
+      <SourcesPanel turn={active} selected={selected && active?.key === selected.key ? selected.n : null} onSelect={(n) => { track("source_selected", { n }); if (active) select(active.key, n); }} open={panelOpen} onClose={() => setPanelOpen(false)} />
     </div>
   );
 }

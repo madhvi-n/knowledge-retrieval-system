@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     cookie_secure: bool = True  # set COOKIE_SECURE=false only for plain-http local runs
     allowed_origins: str = ""  # comma-separated extra origins allowed to send state-changing requests
     allowed_hosts: str = ""  # comma-separated Host names this API answers to (a leading *. matches subdomains)
+    # Browser analytics (PostHog). Off unless a project key is set. Nothing is loaded until the person accepts.
+    posthog_key: str = ""  # the project API key (it is public by design, sent to every browser)
+    posthog_host: str = "https://eu.i.posthog.com"
+    organisation_name: str = ""  # shown in the cookie policy as who is responsible
+    cookie_policy_contact: str = ""  # an email address or a sentence about who to ask
     # Per-user limits (0 turns one off).
     questions_per_minute: int = 20
     questions_per_day: int = 500

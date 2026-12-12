@@ -17,6 +17,7 @@ import { api } from "../api/client";
 import type { Status } from "../api/types";
 import { useAuth } from "../auth";
 import { applyTheme, getTheme, type ThemeChoice } from "../theme";
+import { usePrivacy } from "../privacy";
 
 const ICON = { size: 18, stroke: 1.5 };
 
@@ -65,6 +66,7 @@ export function Sidebar({ documents }: { documents: number | null }) {
   const { me, signOut } = useAuth();
   const [theme, setTheme] = useState<ThemeChoice>(getTheme);
   const admin = me?.user.role === "admin";
+  const analyticsOn = usePrivacy().analytics !== null;
 
   function nextTheme() {
     const dark = document.documentElement.getAttribute("data-theme") === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -97,6 +99,7 @@ export function Sidebar({ documents }: { documents: number | null }) {
       </nav>
       <div className="spacer" />
       <StatusBlock />
+      <NavLink className="footlink" to="/cookies">{analyticsOn ? "Cookie settings" : "Cookie policy"}</NavLink>
       <div className="me">
         <NavLink className="who" to="/account" title="Your account">
           <b>{me?.user.name}</b>

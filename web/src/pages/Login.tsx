@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../auth";
@@ -64,6 +64,7 @@ export function Login() {
           )}
           <button className="btn primary" type="submit" disabled={busy}>{needsCode ? "Confirm" : "Sign in"}</button>
         </form>
+        <p className="muted small"><Link to="/cookies">Cookie policy</Link></p>
       </div>
     </div>
   );

@@ -28,6 +28,8 @@ export interface Options {
   role?: "reader" | "editor" | "admin";
   editable?: string[]; // collections the user can edit
   conversations?: { id: string; title: string; updated_at: string }[];
+  /** Pretend the operator configured analytics (PostHog at https://posthog.test). Off by default. */
+  analytics?: boolean;
 }
 
 export async function mockApi(page: Page, opts: Options = {}): Promise<Calls> {
@@ -50,6 +52,13 @@ export async function mockApi(page: Page, opts: Options = {}): Promise<Calls> {
     const method = req.method();
     const body = req.postData() ? JSON.parse(req.postData()!) : undefined;
 
+    if (path === "/public-config") {
+      return json(route, {
+        analytics: opts.analytics ? { key: "phc_test_key", host: "https://posthog.test" } : null,
+        organisation: opts.analytics ? "Example Ltd" : null,
+        contact: opts.analytics ? "privacy@example.com" : null,
+      });
+    }
     if (path === "/me") return signedIn ? json(route, me()) : json(route, { detail: "Sign in to continue." }, 401);
     if (path === "/auth/login") {
       if (body.password !== "correct horse battery") return json(route, { detail: "Email or password is incorrect." }, 401);

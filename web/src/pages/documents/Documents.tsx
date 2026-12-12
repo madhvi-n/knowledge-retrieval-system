@@ -23,6 +23,7 @@ import { useAuth } from "../../auth";
 import { Dialog } from "../../components/Dialog";
 import { formatWhen, STAGE_LABEL, typeLabel } from "../../format";
 import { useTitle } from "../../title";
+import { track } from "../../analytics";
 
 const ICON = { size: 16, stroke: 1.5 };
 const TYPE_ICON: Record<string, typeof IconFile> = {
@@ -119,6 +120,7 @@ export function Documents() {
       try {
         const results = await uploadFiles(collectionId, batch.map((b) => b.file), (f) => patchUpload(ids, { progress: f }));
         results.forEach((r, k) => patchUpload([ids[k]], { state: r.status, progress: 1, reason: r.reason ?? undefined }));
+        track("document_uploaded", { files: results.filter((r) => r.status === "queued").length });
       } catch (e) {
         patchUpload(ids, { state: "rejected", reason: e instanceof Error ? e.message : "The upload failed." });
       }

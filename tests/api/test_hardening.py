@@ -292,3 +292,26 @@ def test_the_interactive_docs_exist_in_development_and_not_in_production(
     for path in ("/api/docs", "/api/redoc", "/api/openapi.json"):
         assert client.get(path).status_code == 404
     assert client.get("/api/health").headers["strict-transport-security"].startswith("max-age=")
+
+
+# ------------------------------------------------------------------------ public config
+
+
+def test_the_public_config_needs_no_sign_in_and_shows_analytics_only_when_configured(make_world: Any) -> None:
+    off: World = make_world()
+    body = off.browser().get("/public-config").json()
+    assert body == {"analytics": None, "organisation": None, "contact": None}
+    on: World = make_world(
+        posthog_key="phc_test_public_project_key",
+        posthog_host="https://eu.i.posthog.com/",
+        organisation_name="Example Ltd",
+        cookie_policy_contact="privacy@example.com",
+    )
+    r = on.browser().get("/public-config")
+    assert r.status_code == 200
+    assert r.json() == {
+        "analytics": {"key": "phc_test_public_project_key", "host": "https://eu.i.posthog.com"},
+        "organisation": "Example Ltd",
+        "contact": "privacy@example.com",
+    }
+    assert "secret" not in r.text.lower() and "database" not in r.text.lower()  # no other setting leaks into it

@@ -1,4 +1,6 @@
-from fastapi import APIRouter
+from typing import Any
+
+from fastapi import APIRouter, Request
 
 router = APIRouter()
 
@@ -6,3 +8,16 @@ router = APIRouter()
 @router.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@router.get("/public-config")
+def public_config(request: Request) -> dict[str, Any]:
+    """What the sign-in and cookie pages need before anyone is signed in. Nothing secret: the PostHog project key is
+    public by design. `analytics` is null unless an operator configured it, and then the page asks before loading it."""
+    cfg = request.app.state.settings
+    analytics = {"key": cfg.posthog_key, "host": cfg.posthog_host.rstrip("/")} if cfg.posthog_key else None
+    return {
+        "analytics": analytics,
+        "organisation": cfg.organisation_name or None,
+        "contact": cfg.cookie_policy_contact or None,
+    }
