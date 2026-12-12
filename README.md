@@ -152,7 +152,8 @@ Index files into a local folder (`.index/`) and ask questions. Needs no Docker o
 .venv/bin/python -m core.cli tests/fixtures/AI_QnA_Guide_Extended.pdf --provider fake \
   --question "What is robotics in the context of AI?"
 
-# Real answers with Gemini: put GEMINI_API_KEY in .env, then
+# Real answers with Claude and local embeddings: in .env set ANTHROPIC_API_KEY=<your key>,
+# ANSWER_PROVIDER=anthropic and EMBEDDING_PROVIDER=huggingface. Or with Gemini: put GEMINI_API_KEY in .env, then
 uv run --env-file .env python -m core.cli path/to/file.pdf
 uv run --env-file .env python -m core.cli          # chat over the saved index
 ```
@@ -178,7 +179,7 @@ Without `TEST_DATABASE_URL` the migration tests are skipped.
 
 All settings come from environment variables (see `.env.example`). Never commit `.env`.
 Required: `SECRET_KEY` (at least 32 characters) and `TOTP_ENCRYPTION_KEY` (a Fernet key). The app will not start without them. Set `COOKIE_SECURE=false` only for plain-http local runs; production refuses to start with it off.
-Ingestion settings (all optional, with defaults): `MODEL_PROVIDER` (`gemini` or `fake`), `FILE_STORE_DIR`, `INDEX_DIR`, `MAX_UPLOAD_MB` (25), `MAX_FILES_PER_UPLOAD` (20), `MAX_PAGES` (1000), `PARSE_TIMEOUT_SECONDS` (60), `PARSE_MEMORY_MB` (1024), `INGEST_MAX_ATTEMPTS` (3), `DELETED_RETENTION_DAYS` (30). Asking: `FALLBACK_PROVIDER`, `FALLBACK_MODEL`, `FIRST_TOKEN_SECONDS` (10), `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`.
+Model providers: `EMBEDDING_PROVIDER` (`huggingface`, `gemini`, `azure_openai`, `fake`) and `ANSWER_PROVIDER` (`anthropic`, `gemini`, `azure_openai`, `fake`) each fall back to `MODEL_PROVIDER` when empty; `ANTHROPIC_API_KEY` for Claude. Ingestion settings (all optional, with defaults): `MODEL_PROVIDER`, `FILE_STORE_DIR`, `INDEX_DIR`, `MAX_UPLOAD_MB` (25), `MAX_FILES_PER_UPLOAD` (20), `MAX_PAGES` (1000), `PARSE_TIMEOUT_SECONDS` (60), `PARSE_MEMORY_MB` (1024), `INGEST_MAX_ATTEMPTS` (3), `DELETED_RETENTION_DAYS` (30). Asking: `FALLBACK_PROVIDER`, `FALLBACK_MODEL`, `FIRST_TOKEN_SECONDS` (10), `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`.
 Retrieval settings (chunk size, candidate counts, rerank, models and their allowed ranges) live in `core/settings.py` with the defaults from the build spec.
 In production (`APP_ENV=production`) the app refuses to start if `DEV_LOGIN` is on or `DATABASE_URL` / `REDIS_URL` are unset.
 

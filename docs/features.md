@@ -70,8 +70,8 @@ built yet.
 - Answer cache that is safe across users, because the key includes what the user may read.
   **Done**
 - Switchable model providers (Gemini, Azure OpenAI, a fake one for tests). **Done**
-- Claude for answers and local Hugging Face embeddings, chosen by environment variables.
-  **Planned next**
+- Claude for answers and local Hugging Face embeddings, chosen by separate environment variables
+  for embedding and answering. The embedding model is baked into the Docker image for Azure. **Done**
 
 ### Settings
 - Settings stored in the database with full history, so any change can be reviewed. **Done**

@@ -3,6 +3,12 @@ WORKDIR /app
 RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
+# The local embedding model is baked into the image so nothing is downloaded at run time (Azure, or offline).
+# Build with --build-arg EMBED_MODEL=BAAI/bge-base-en-v1.5 to ship a different one.
+ARG EMBED_MODEL=BAAI/bge-small-en-v1.5
+ENV FASTEMBED_CACHE_PATH=/opt/models
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding('${EMBED_MODEL}')" && chmod -R a+rX /opt/models
+ENV HF_HUB_OFFLINE=1
 COPY alembic.ini .
 COPY api api
 COPY core core

@@ -121,3 +121,13 @@ Choices made where the spec was ambiguous. Newest last.
 ## Theme: violet instead of green
 
 - **The accent is violet, taken from the portfolio palette** (`#6d28d9` in light, `#a78bfa` in dark, with tints `#ece6f7` and `#2a1b45`), and the neutrals lean slightly violet, so Retriv no longer looks like another-app's green. Layout, type, radii and spacing are unchanged. The contrast test (every text and surface pair at 4.5:1 or better, in light, dark and system-dark) passes with the new colours.
+
+## Claude for answers, local Hugging Face embeddings
+
+- **Two providers, two jobs.** `EMBEDDING_PROVIDER` and `ANSWER_PROVIDER` are separate and each falls back to `MODEL_PROVIDER`, so existing setups keep working. Claude has no embeddings API, so it can only answer; the Hugging Face provider can only embed. Using either for the other job raises a plain error that names the variable to change.
+- **Claude is called over REST** (`/v1/messages`, streamed), like Azure OpenAI, so there is no new SDK to pin. A rejected key gives "Anthropic rejected the API key" and never echoes the key. Models offered: `claude-haiku-4-5-20251001` (the default), `claude-sonnet-5-5`, `claude-opus-5-5`.
+- **Local embeddings use fastembed (ONNX)** with `BAAI/bge-small-en-v1.5` (384 numbers per passage) by default; `bge-base-en-v1.5` (768) and `all-MiniLM-L6-v2` (384) are also allowed. The vector size is fixed by the model, so Settings rejects a different size. Bge's optional "query instruction" prefix is not used.
+- **Deployable on Azure without a download at run time.** The Docker image fetches the model at build time (`--build-arg EMBED_MODEL=` picks another) and runs with `HF_HUB_OFFLINE=1`. A model that isn't in the image fails with a message saying to rebuild. This adds a few hundred MB to the image.
+- **Switching providers.** A saved answer model that belongs to another vendor is replaced at answer time by the new provider's first model, so switching `ANSWER_PROVIDER` needs no other step. Switching `EMBEDDING_PROVIDER` changes the vectors, so choose the new embedding model in Settings and confirm the re-index. A fresh install with no saved settings starts with the models that fit the chosen providers.
+- **The sidebar shows the embedding and answer models actually in use.**
+- **Not verified against the real service:** the Claude path is tested with a mocked HTTP server only, because no Anthropic key is available to the build. The local embeddings were run for real (a matching sentence scored 0.80 against 0.43 for an unrelated one).
