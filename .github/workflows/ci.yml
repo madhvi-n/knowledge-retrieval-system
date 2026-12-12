@@ -20,9 +20,27 @@ jobs:
       - run: pip install --require-hashes -r requirements.txt -r requirements-dev.txt
       - run: ruff check .
       - run: ruff format --check .
-      - run: mypy api db core worker
+      - run: mypy api db core worker evals
       - run: pytest -q
       - run: pip-audit --require-hashes -r requirements.txt
+
+  # The quality gate: real local embeddings, the offline stand-in for answers, no keys. It fails when
+  # recall, ranking, declining or permissions get worse than evals/thresholds.yaml allows.
+  evals:
+    runs-on: ubuntu-latest
+    env:
+      FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.models
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - uses: actions/cache@v4
+        with: {path: .models, key: fastembed-bge-small-v1}
+      - run: pip install --require-hashes -r requirements.txt
+      - run: python -m evals.run --config evals/configs/local.json --out eval-reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: eval-report, path: eval-reports}
 
   web:
     runs-on: ubuntu-latest

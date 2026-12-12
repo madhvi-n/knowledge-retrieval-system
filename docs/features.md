@@ -87,7 +87,10 @@ built yet.
 - Violet theme with accessible contrast. **Done**
 
 ### Quality and release
-- Evaluation harness with a golden question set, thresholds and a CI gate. **In progress**
+- Evaluation harness: seeded test company, 52 golden questions, recall, ranking, declining,
+  permission-leak and (with a judge model) faithfulness scores, a relevance-threshold sweep, an
+  HTML report, side-by-side compare, and a CI gate. **Done**; the Quality page that shows the
+  results is planned
 - Azure deployment: AI Search, Blob storage, Service Bus, Key Vault, telemetry, infrastructure
   as code, deploy and rollback workflows. **Planned**
 - Final hardening pass. **Planned**

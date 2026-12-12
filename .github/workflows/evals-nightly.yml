@@ -1,0 +1,34 @@
+name: evals-nightly
+
+# The full judged run: real Claude answers, a Claude judge, local embeddings. It costs money, so it runs
+# nightly and on request, not on every push. Needs the repository secret ANTHROPIC_API_KEY.
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  judged:
+    runs-on: ubuntu-latest
+    env:
+      FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.models
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip when no key is configured
+        id: key
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "No ANTHROPIC_API_KEY secret; nothing to run."; echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-python@v5
+        if: steps.key.outputs.run == 'true'
+        with: {python-version: "3.12", cache: pip}
+      - uses: actions/cache@v4
+        if: steps.key.outputs.run == 'true'
+        with: {path: .models, key: fastembed-bge-small-v1}
+      - if: steps.key.outputs.run == 'true'
+        run: pip install --require-hashes -r requirements.txt
+      - if: steps.key.outputs.run == 'true'
+        run: python -m evals.run --config evals/configs/default.json --judge claude-sonnet-5-5 --out eval-reports
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.key.outputs.run == 'true'
+        with: {name: eval-report-judged, path: eval-reports}

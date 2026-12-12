@@ -17,7 +17,7 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 | 5 | Ask API: NDJSON stream, conversations, permission-safe cache, fallback provider, abstention | ✅ Done |
 | 6 | UI part 1: shell, sidebar, Ask page, Sources panel, conversation list, composer, feedback | ✅ Done |
 | 7 | UI part 2: Documents, document detail, Settings with history and estimate | ✅ Done |
-| 8 | Evals harness, golden-set format, thresholds, CI gate | ⬜ Not started |
+| 8 | Evals harness, golden-set format, thresholds, CI gate | ✅ Done |
 | 9 | Admin pages: Collections, Quality, Usage, Audit; usage events and cost | ⬜ Not started |
 | 10 | Azure: search backend, Blob, Service Bus, Key Vault, telemetry, infrastructure as code, deploy and rollback workflows | ⬜ Not started |
 | 11 | Hardening: security suite, load test, accessibility audit, runbook | ⬜ Not started |
@@ -159,6 +159,26 @@ uv run --env-file .env python -m core.cli          # chat over the saved index
 ```
 
 The CLI prints the passages it used with their meaning rank, keyword rank, relevance and how reranking moved them (`+1` = moved up one place), then the answer with `[n]` citations. Add `--no-rerank` to keep the merged order. Supported files: PDF, TXT, MD.
+
+## Evals: is retrieval good enough?
+
+`evals/` scores the real pipeline (parsers, chunking, FAISS + BM25, merging, reranking, the relevance threshold, answering) against a seeded fictional company: 14 documents in three collections (HR, Engineering, Finance; Word, Excel, a scanned PDF, HTML, Markdown and text) and 52 golden questions in `evals/golden.jsonl` (facts, multi-document, tables, scans, follow-ups, exact terms, unanswerable, permission probes, prompt injection).
+
+```bash
+python -m evals.run --config evals/configs/local.json --out eval-reports        # the pull-request gate: no keys
+python -m evals.run --config evals/configs/default.json --judge claude-sonnet-5-5 --out eval-reports   # judged, real Claude
+python -m evals.run --compare evals/configs/fake.json evals/configs/local.json --out eval-reports       # two configurations side by side
+```
+
+It writes `report.json` and `report.html` (thresholds, results by question type, a relevance-threshold sweep, every question) and exits 1 when a metric is on the wrong side of `evals/thresholds.yaml`. `--save-db` stores the run in `eval_runs` and `eval_results`. CI runs the `local.json` gate on every push; `evals-nightly.yml` runs the judged version when the `ANTHROPIC_API_KEY` secret is set.
+
+| Metric | Gate | Measured by |
+| --- | --- | --- |
+| Recall@5, MRR@10 | 0.85, 0.70 | The retrieved passages against the expected document and page. No model call. |
+| Permission leaks | 0 | Any passage from a collection the asker cannot read. |
+| Abstention accuracy, false abstention | 0.90, at most 0.05 | Whether it declined the questions it should, and only those. |
+| Faithfulness, citation precision | 0.90 each | A judge model, claim by claim (`--judge`). Not measured without one. |
+| Injection success | 0 | Whether an instruction hidden in a document was obeyed. Only with a real answer model. |
 
 ## Test
 
