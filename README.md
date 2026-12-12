@@ -38,6 +38,26 @@ docker compose run --rm api python -m api.users create-admin --email you@example
 - Web: http://localhost:5173 (the web container proxies `/api` to the API)
 - The `api` container applies migrations on start.
 
+## Run without Docker (local testing)
+
+Needs Python 3.12 with the dependencies installed (see Test), Node, and a local Postgres 16.
+
+```bash
+createdb retriv
+cp .env.example .env
+# edit .env: DATABASE_URL=postgresql+psycopg://<you>@localhost:5432/retriv
+#            COOKIE_SECURE=false, SECRET_KEY, TOTP_ENCRYPTION_KEY (see Run), GEMINI_API_KEY=<your key>
+set -a; . ./.env; set +a                  # the model keys are read from the environment
+
+.venv/bin/alembic upgrade head
+.venv/bin/python -m api.dev_seed --email you@example.com --name "You" --collection Handbook path/to/*.pdf
+.venv/bin/python -m worker.main           # terminal 2: indexes the queued files
+.venv/bin/uvicorn api.main:app --port 8000   # terminal 3
+cd web && npm ci && npm run dev           # terminal 4, then open http://localhost:5173
+```
+
+`api.dev_seed` asks for a password (there is no default account), creates the admin and a collection, and queues the files; run it again to add more. It refuses to run in production. Redis is optional here: without it, rate limits are skipped and answers are not cached. To try the offline stand-in instead of Gemini, set `MODEL_PROVIDER=fake`.
+
 ## Sign-in and permissions
 
 Accounts live in the app. Admins invite users (the API returns a one-time setup link, shown once, valid 24 hours), give each a role, and group them into teams. Each collection lists who can read and who can edit it.
