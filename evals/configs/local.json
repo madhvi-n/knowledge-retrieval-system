@@ -1,0 +1,11 @@
+{
+  "name": "bge-small-local",
+  "embedding_provider": "huggingface",
+  "answer_provider": "fake",
+  "judge": "none",
+  "retrieval": {
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "embedding_dim": 384,
+    "relevance_threshold": 0.64
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "fake-offline",
+  "embedding_provider": "fake",
+  "answer_provider": "fake",
+  "judge": "none",
+  "retrieval": {
+    "embedding_model": "fake-embedding",
+    "embedding_dim": 1024,
+    "chunk_size": 128,
+    "chunk_overlap": 16,
+    "rerank": false
+  }
+}

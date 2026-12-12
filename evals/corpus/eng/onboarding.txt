@@ -1,0 +1,9 @@
+Engineering onboarding
+
+Before your first day, IT ships your laptop. On day one you request access to the code repositories, the cloud console and the ticket tracker through the IT portal; access is normally granted within one working day.
+
+Every new engineer is paired with a buddy for the first four weeks. Your buddy answers questions, reviews your first pull requests and introduces you to the teams you will work with.
+
+Mandatory security training must be completed within your first seven days. Until it is finished you cannot get access to production systems.
+
+Project Halcyon is the internal codename for the billing platform rewrite. New starters on the payments team are usually assigned a Halcyon starter ticket in their second week.

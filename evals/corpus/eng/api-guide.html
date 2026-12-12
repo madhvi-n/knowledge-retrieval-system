@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><title>Public API guide</title></head>
+<body>
+<h1>Public API guide</h1>
+<h2>Authentication</h2>
+<p>Send your API key as a bearer token in the Authorization header. Keys are created in the developer console and can be rotated at any time without downtime.</p>
+<h2>Rate limits</h2>
+<p>Each key may make six hundred requests per minute. Requests over the limit receive an HTTP 429 response with a Retry-After header telling you how many seconds to wait.</p>
+<h2>Pagination</h2>
+<p>List endpoints return up to one hundred items and a next_cursor value. Pass it back as the cursor parameter to read the next page; an empty next_cursor means you have reached the end.</p>
+<h2>Webhooks</h2>
+<p>If your endpoint does not answer with a 2xx status, we retry delivery five times with exponential backoff, starting after thirty seconds. Error code E-4107 means the webhook signature did not match.</p>
+</body></html>

@@ -1,0 +1,12 @@
+{
+  "name": "claude-bge-small",
+  "embedding_provider": "huggingface",
+  "answer_provider": "anthropic",
+  "judge": "claude-sonnet-5-5",
+  "retrieval": {
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "embedding_dim": 384,
+    "answer_model": "claude-haiku-4-5-20251001",
+    "relevance_threshold": 0.64
+  }
+}
