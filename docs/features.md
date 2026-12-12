@@ -46,7 +46,7 @@ built yet.
 - Roles (reader, editor, admin), teams, and per-collection read and edit grants. **Done**
 - One permission filter used by every query, so a hidden document looks exactly like one that
   does not exist. A leak test suite proves it. **Done**
-- Admin pages for users and collections. **Done**; usage, cost and audit pages **Planned**
+- Admin pages: Users and teams, Collections, Quality, Usage with CSV export, and Audit. **Done**
 
 ### Documents
 - Upload API and Documents page: drag and drop, progress, duplicate detection, status filters,
@@ -87,6 +87,8 @@ built yet.
 - Violet theme with accessible contrast. **Done**
 
 ### Quality and release
+- Usage events with an estimated token count and cost for every answer, question embedding and
+  document embedding, shown by day, user and collection. **Done**
 - Evaluation harness: seeded test company, 52 golden questions, recall, ranking, declining,
   permission-leak and (with a judge model) faithfulness scores, a relevance-threshold sweep, an
   HTML report, side-by-side compare, and a CI gate. **Done**; the Quality page that shows the

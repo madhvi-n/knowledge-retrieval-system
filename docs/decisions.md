@@ -141,3 +141,14 @@ Choices made where the spec was ambiguous. Newest last.
 - **Injection success is only reported with a real answer model**, because the stand-in just quotes passages and so cannot obey or ignore an instruction.
 - **Sabotage tests show the gate can fail:** a backend that ignores the collection filter, search that finds nothing, a model that always answers, and a model that obeys a hidden instruction each fail their gate (`tests/evals/test_harness.py`).
 - **Not done:** the Quality page that reads `eval_runs` is milestone 9; the load test and the nightly workflow have not run in GitHub yet.
+
+## Milestone 9: admin pages, usage and cost
+
+- **Usage is recorded at the source.** An answer writes a `usage_events` row in the same commit as its message, plus one for embedding the question; the worker writes one per document version. Cached answers and abstentions record no answer event (no model was paid for). Providers report no token counts, so tokens are **estimated** with the app's own tokenizer; prices in `core/pricing.py` are **placeholders** (override with `MODEL_PRICES_JSON`). Cost is therefore indicative, not a bill.
+- **A day is a UTC day.** Every chart covers the last N days including today, with zero-filled days. The window uses the app clock.
+- **Collections share an event's cost evenly.** An event that searched several collections splits its cost and its one question across them, so totals never double count.
+- **CSV is safe to open in a spreadsheet.** Text cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading apostrophe.
+- **Quality shows what admins may see by role.** The thumbs-down list includes the question, answer and sources, because fixing a bad answer needs them. This text is returned to the admin page only, never logged or sent to telemetry.
+- **Audit paging uses the last row's timestamp.** Two rows with exactly the same timestamp that straddle a page boundary could be skipped; this is only likely for rows written in one transaction. Reading the audit log is not itself audited.
+- **Routes.** The sidebar's `/users`, `/collections`, `/quality`, `/usage` and `/audit` are the real paths; `/admin/<page>` redirects to them.
+- **Not done:** the monthly cost budget per collection that blocks new questions (milestone 11), and an export of the audit log.

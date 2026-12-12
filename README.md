@@ -18,7 +18,7 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 | 6 | UI part 1: shell, sidebar, Ask page, Sources panel, conversation list, composer, feedback | ✅ Done |
 | 7 | UI part 2: Documents, document detail, Settings with history and estimate | ✅ Done |
 | 8 | Evals harness, golden-set format, thresholds, CI gate | ✅ Done |
-| 9 | Admin pages: Collections, Quality, Usage, Audit; usage events and cost | ⬜ Not started |
+| 9 | Admin pages: Users, Collections, Quality, Usage, Audit; usage events and cost | ✅ Done |
 | 10 | Azure: search backend, Blob, Service Bus, Key Vault, telemetry, infrastructure as code, deploy and rollback workflows | ⬜ Not started |
 | 11 | Hardening: security suite, load test, accessibility audit, runbook | ⬜ Not started |
 
@@ -97,7 +97,13 @@ npm run build && npm run size     # production build; fails if the first load is
 - **Documents:** pick a collection; editors drag files in or choose them and watch each one go through reading, splitting, embedding and saving until it is Ready. Sort and filter the table; replace, re-index, retry or remove (removal says what happens and is kept 30 days). A document's page shows its passages by page (text repeated from the previous passage is grey), a passage inspector, and a Versions tab with who uploaded each version and a Restore button. Links from a citation open the document at that passage.
 - **Settings (admins):** every setting shows its default and allowed range. Changing passage size, overlap or the embedding model shows an estimated cost and time and asks for confirmation before every document is processed again. Answer instructions are editable (the citing and untrusted-content rules are always added after them). A change history lists who changed what, with a revert button.
 - **Account:** change password, turn two-step codes on or off (QR code), and see or end your sessions. A one-time setup link from an admin opens `/setup?token=...`.
-- **Sign-in:** email and password, the 6-digit code when two-step codes are on, and the forced "Set your password" page. The admin pages (Users, Collections, Quality, Usage, Audit) arrive in milestone 9.
+- **Admin pages** (admins only, in the sidebar):
+  - **Users:** invite people (a one-time setup link, shown once), change roles, disable, reset passwords, and manage teams.
+  - **Collections:** create them and choose which users and teams can read or edit.
+  - **Quality:** thumbs-up share over time, the latest thumbs-down answers with their sources, the questions the documents could not answer, and the latest evaluation against its thresholds.
+  - **Usage:** questions, tokens and estimated cost by day, the top users and collections by cost, and a CSV export. Token counts are estimates and prices are placeholders; set `MODEL_PRICES_JSON` (for example `{"my-model": [1.0, 5.0]}`, dollars per million input and output tokens) to use your own.
+  - **Audit:** every sign-in, upload, replacement, removal, access change and settings change, filterable.
+- **Sign-in:** email and password, the 6-digit code when two-step codes are on, and the forced "Set your password" page. 
 - Theme follows your device; the button in the sidebar overrides it.
 
 ### Full-stack browser test
