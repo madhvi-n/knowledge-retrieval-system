@@ -1,0 +1,2 @@
+# False positive: a Claude model name (claude-haiku-...) sits next to the word "key" in a sentence in docs/decisions.md.
+7e269ece53669b1d1f1916edf6ef1955272bfe67:docs/decisions.md:generic-api-key:128
