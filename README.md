@@ -16,7 +16,7 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 | 4 | Ingestion: uploads, file store, job queue, worker, parsers for all types, OCR, versioning | ✅ Done |
 | 5 | Ask API: NDJSON stream, conversations, permission-safe cache, fallback provider, abstention | ✅ Done |
 | 6 | UI part 1: shell, sidebar, Ask page, Sources panel, conversation list, composer, feedback | ✅ Done |
-| 7 | UI part 2: Documents, document detail, Settings with history and estimate | ⬜ Not started |
+| 7 | UI part 2: Documents, document detail, Settings with history and estimate | ✅ Done |
 | 8 | Evals harness, golden-set format, thresholds, CI gate | ⬜ Not started |
 | 9 | Admin pages: Collections, Quality, Usage, Audit; usage events and cost | ⬜ Not started |
 | 10 | Azure: search backend, Blob, Service Bus, Key Vault, telemetry, infrastructure as code, deploy and rollback workflows | ⬜ Not started |
@@ -24,19 +24,24 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 
 ## Run
 
+With Docker (on a Mac: `brew install colima docker docker-compose`, then `colima start`; use `docker-compose` or `docker compose`, whichever you have):
+
 ```bash
 cp .env.example .env
 echo "SECRET_KEY=$(openssl rand -hex 32)" >> .env
 echo "TOTP_ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')" >> .env
-docker compose up --build
+# no Gemini key yet? set MODEL_PROVIDER=fake in .env (an offline stand-in, not a real model)
+docker-compose up --build
 
-# create the first admin (asks for a password; there is no default account)
-docker compose run --rm api python -m api.users create-admin --email you@example.com --name "Your Name"
+# create the first admin (asks for a password; there is no default account), a collection, and some documents
+docker-compose run --rm -v "$PWD/docs-to-load:/docs:ro" api \
+  python -m api.dev_seed --email you@example.com --name "Your Name" --collection Handbook /docs/*.pdf
 ```
 
-- API: http://localhost:8000/api/health (docs at `/api/docs` outside production)
-- Web: http://localhost:5173 (the web container proxies `/api` to the API)
-- The `api` container applies migrations on start.
+- Open http://localhost:5173 and sign in. The worker indexes the files you seeded; add more from the Documents page.
+- API: http://localhost:8000/api/health (docs at `/api/docs` outside production). The web container proxies `/api` to the API.
+- The `api` container applies migrations on start, and the worker waits until it is healthy.
+- Only the first admin needs the seed command. Everything else is done in the app. For a script, add `--password-stdin` and pipe the password in.
 
 ## Run without Docker (local testing)
 
@@ -84,12 +89,20 @@ npm run dev          # http://localhost:5173, proxies /api to http://localhost:8
 npm test             # unit and component tests (Vitest)
 npx playwright install chromium   # once
 npm run e2e          # browser tests in light, dark and phone width; the API is simulated
+npm run e2e:full     # the real thing: Postgres + API + worker + web, offline stand-in model (needs a local Postgres)
 npm run build && npm run size     # production build; fails if the first load is over 250 KB gzipped
 ```
 
 - **Ask page:** streamed answers with stages while waiting, numbered citations that select the passage in the Sources panel (the supporting sentence is highlighted), a "Why this passage was used" breakdown, final order or before reranking, conversation history (search, rename, delete), a composer with collection scope, a stop button, thumbs up and down with reasons, Regenerate, and a distinct state when the documents don't cover the question.
-- **Sign-in:** email and password, the 6-digit code when two-step codes are on, and the forced "Set your password" page. Documents, Settings and the admin pages arrive in later milestones.
+- **Documents:** pick a collection; editors drag files in or choose them and watch each one go through reading, splitting, embedding and saving until it is Ready. Sort and filter the table; replace, re-index, retry or remove (removal says what happens and is kept 30 days). A document's page shows its passages by page (text repeated from the previous passage is grey), a passage inspector, and a Versions tab with who uploaded each version and a Restore button. Links from a citation open the document at that passage.
+- **Settings (admins):** every setting shows its default and allowed range. Changing passage size, overlap or the embedding model shows an estimated cost and time and asks for confirmation before every document is processed again. Answer instructions are editable (the citing and untrusted-content rules are always added after them). A change history lists who changed what, with a revert button.
+- **Account:** change password, turn two-step codes on or off (QR code), and see or end your sessions. A one-time setup link from an admin opens `/setup?token=...`.
+- **Sign-in:** email and password, the 6-digit code when two-step codes are on, and the forced "Set your password" page. The admin pages (Users, Collections, Quality, Usage, Audit) arrive in milestone 9.
 - Theme follows your device; the button in the sidebar overrides it.
+
+### Full-stack browser test
+
+`npm run e2e:full` builds the app, creates a throwaway database (`retriv_e2e`, or set `E2E_DATABASE_URL`), starts the API, the worker and the web app, and drives them in Chromium: upload a PDF and a Markdown file, watch them become Ready, ask as a reader and follow a citation into the document, leave feedback, check that a person with no access sees nothing, replace a file, change settings (with and without a re-index), and restore a version.
 
 ## Documents and ingestion
 
