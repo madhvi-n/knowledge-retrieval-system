@@ -10,7 +10,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from api.config import get_settings
-from api.settings_store import current
+from api.settings_store import current, default_retrieval
 from core.files import LocalFileStore
 from core.parsing.ocr import DocumentIntelligenceOcr, OcrEngine
 from core.providers import get_provider
@@ -32,7 +32,7 @@ def build_ingestor() -> Ingestor:
 
     def load_retrieval() -> RetrievalSettings:
         with sessions() as db:
-            return current(db)[0]
+            return current(db, default_retrieval(settings.embedder_name, settings.answerer_name))[0]
 
     retrieval = load_retrieval()
     index_dir = Path(settings.index_dir)
@@ -47,7 +47,7 @@ def build_ingestor() -> Ingestor:
         queue=PostgresJobQueue(sessions),
         store=LocalFileStore(settings.file_store_dir),
         backend=backend,
-        provider=get_provider(settings.model_provider),
+        provider=get_provider(settings.embedder_name),
         retrieval=retrieval,
         config=settings,
         load_retrieval=load_retrieval,

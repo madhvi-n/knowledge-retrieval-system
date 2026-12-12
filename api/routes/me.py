@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from api import permissions
 from api.deps import Auth, Db, Reader, current_user_any_state
 from api.schemas import UserOut
+from api.settings_store import answer_model_for
 from db.models import Chunk, Collection, Document, DocumentVersion, IngestionJob
 
 router = APIRouter()
@@ -62,6 +63,7 @@ def status(auth: Reader, db: Db, request: Request) -> dict[str, object]:
         )
         or 0
     )
+    cfg = request.app.state.settings
     stored = request.app.state.settings_store.retrieval
     return {
         "state": "empty" if documents == 0 else ("indexing" if running else "ready"),
@@ -69,5 +71,7 @@ def status(auth: Reader, db: Db, request: Request) -> dict[str, object]:
         "passages": passages,
         "running_jobs": running,
         "embedding_model": stored.embedding_model,
-        "answer_model": stored.answer_model,
+        "answer_model": answer_model_for(cfg.answerer_name, stored.answer_model),
+        "embedding_provider": cfg.embedder_name,
+        "answer_provider": cfg.answerer_name,
     }

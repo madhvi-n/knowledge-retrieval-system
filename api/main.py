@@ -16,7 +16,7 @@ from api.ratelimit import MemoryRateLimiter, RateLimiter, RedisRateLimiter
 from api.routes import admin, ask, auth, collections, conversations, documents, health, me
 from api.routes import settings as settings_routes
 from api.security import SecretBox, hash_password, make_hasher
-from api.settings_store import SettingsStore
+from api.settings_store import SettingsStore, default_retrieval
 from core.files import FileStore, LocalFileStore
 from core.settings import RetrievalSettings
 from db.queue import JobQueue, PostgresJobQueue
@@ -68,7 +68,11 @@ def create_app(
     app.state.clock = clock or (lambda: datetime.now(UTC))
     app.state.file_store = file_store or LocalFileStore(settings.file_store_dir)
     # Admin-changed settings live in the database; `retrieval` pins them for tests.
-    app.state.settings_store = SettingsStore(app.state.sessionmaker, fixed=retrieval)
+    app.state.settings_store = SettingsStore(
+        app.state.sessionmaker,
+        fixed=retrieval,
+        defaults=default_retrieval(settings.embedder_name, settings.answerer_name),
+    )
     app.state.index = index or LocalFileIndex(
         settings.index_dir, lambda: app.state.settings_store.retrieval.embedding_dim
     )

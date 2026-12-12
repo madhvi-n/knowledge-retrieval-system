@@ -29,7 +29,15 @@ class Settings(BaseSettings):
     link_valid_hours: int = 24
 
     # Ingestion (milestone 4)
-    model_provider: str = "gemini"  # which ModelProvider embeds passages: gemini or fake
+    model_provider: str = (
+        "gemini"  # the provider for both jobs below unless they are set: gemini, anthropic, azure_openai, fake
+    )
+    embedding_provider: str = (
+        ""  # embeds passages and questions: gemini, huggingface, azure_openai or fake. Empty = MODEL_PROVIDER
+    )
+    answer_provider: str = ""  # writes answers: gemini, anthropic, azure_openai or fake. Empty = MODEL_PROVIDER
+    anthropic_api_key: str = ""
+    embedding_cache_dir: str = ""  # where the local Hugging Face model files are; empty = the library default
     file_store_dir: str = "data/files"  # where uploaded files are kept (local FileStore)
     index_dir: str = "data/index"  # the local search index the worker writes
     max_upload_mb: int = 25
@@ -52,6 +60,14 @@ class Settings(BaseSettings):
     document_intelligence_key: str = ""
     argon2_memory_kib: int = 65536
     argon2_time_cost: int = 3
+
+    @property
+    def embedder_name(self) -> str:
+        return self.embedding_provider or self.model_provider
+
+    @property
+    def answerer_name(self) -> str:
+        return self.answer_provider or self.model_provider
 
     @property
     def is_production(self) -> bool:

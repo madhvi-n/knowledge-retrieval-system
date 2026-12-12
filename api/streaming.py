@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from api.settings_store import answer_model_for
 from core.answer import Delta, Done, Turn, answer_stream
 from core.evidence import supporting_sentence
 from core.memory import summarise
@@ -175,6 +176,10 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
         return int((time.perf_counter() - started) * 1000)
 
     retrieval = state.settings_store.retrieval
+    # After switching ANSWER_PROVIDER the stored model name may belong to another vendor; use this one's default.
+    retrieval = retrieval.model_copy(
+        update={"answer_model": answer_model_for(state.settings.answerer_name, retrieval.answer_model)}
+    )
     do_rerank = retrieval.rerank if run.rerank is None else run.rerank
     prompt = state.settings_store.system_prompt
     backend, token = state.index.current()

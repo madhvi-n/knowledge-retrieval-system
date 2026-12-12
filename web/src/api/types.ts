@@ -28,6 +28,8 @@ export interface Status {
   running_jobs: number;
   embedding_model: string;
   answer_model: string;
+  embedding_provider?: string;
+  answer_provider?: string;
 }
 
 /** A passage sent to the model, with why it was chosen. */

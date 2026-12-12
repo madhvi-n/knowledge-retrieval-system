@@ -53,7 +53,8 @@ function StatusBlock() {
       {status && !down && (
         <>
           <span className="muted">{status.passages.toLocaleString()} passages · {status.documents.toLocaleString()} documents</span>
-          <span className="muted mono">{status.embedding_model}</span>
+          <span className="muted mono" title="Finds passages">{status.embedding_model}</span>
+          <span className="muted mono" title="Writes answers">{status.answer_model}</span>
         </>
       )}
     </div>

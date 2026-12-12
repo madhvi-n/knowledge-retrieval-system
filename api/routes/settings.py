@@ -20,6 +20,7 @@ from api.settings_store import (
     SettingsError,
     changed_fields,
     current_row,
+    default_retrieval,
     to_row,
     validate,
 )
@@ -61,9 +62,14 @@ def _describe() -> list[dict[str, Any]]:
     ]
 
 
+def _defaults(request: Request) -> RetrievalSettings:
+    cfg = request.app.state.settings
+    return default_retrieval(cfg.embedder_name, cfg.answerer_name)
+
+
 def _merged(db: Session, body: SettingsIn, request: Request) -> tuple[dict[str, Any], dict[str, Any]]:
     """(the current stored row, the row that saving `body` would store). Raises 422 on invalid values."""
-    old = current_row(db) or to_row(RetrievalSettings(), DEFAULT_SYSTEM_PROMPT)
+    old = current_row(db) or to_row(_defaults(request), DEFAULT_SYSTEM_PROMPT)
     unknown = [k for k in body.settings if k not in RetrievalSettings.model_fields]
     if unknown:
         raise HTTPException(422, f"Unknown setting: {', '.join(unknown)}.")
@@ -74,8 +80,9 @@ def _merged(db: Session, body: SettingsIn, request: Request) -> tuple[dict[str, 
 
 
 def _checked(new: dict[str, Any], request: Request) -> dict[str, Any]:
+    cfg = request.app.state.settings
     try:
-        retrieval, prompt = validate(new, request.app.state.settings.model_provider)
+        retrieval, prompt = validate(new, cfg.embedder_name, cfg.answerer_name)
     except SettingsError as e:
         raise HTTPException(422, str(e)) from None
     return to_row(retrieval, prompt)
@@ -159,15 +166,17 @@ def _save(
 
 @router.get("/settings")
 def get_settings(auth: Admin, db: Db, request: Request) -> dict[str, Any]:
-    row = current_row(db) or to_row(RetrievalSettings(), DEFAULT_SYSTEM_PROMPT)
-    provider = request.app.state.settings.model_provider
+    row = current_row(db) or to_row(_defaults(request), DEFAULT_SYSTEM_PROMPT)
+    cfg = request.app.state.settings
     return {
         "settings": {k: v for k, v in row.items() if k != "system_prompt"},
         "system_prompt": row["system_prompt"],
         "default_system_prompt": DEFAULT_SYSTEM_PROMPT,
         "fields": _describe(),
-        "answer_models": ANSWER_MODELS.get(provider),
-        "embedding_models": EMBEDDING_MODELS.get(provider),
+        "answer_models": ANSWER_MODELS.get(cfg.answerer_name),
+        "embedding_models": EMBEDDING_MODELS.get(cfg.embedder_name),
+        "answer_provider": cfg.answerer_name,
+        "embedding_provider": cfg.embedder_name,
     }
 
 
@@ -188,13 +197,13 @@ def _short(v: Any) -> Any:
 
 
 @router.get("/settings/history")
-def history(auth: Admin, db: Db) -> list[dict[str, Any]]:
+def history(auth: Admin, db: Db, request: Request) -> list[dict[str, Any]]:
     rows = db.execute(
         select(SettingsHistory, User.name)
         .outerjoin(User, User.id == SettingsHistory.changed_by)
         .order_by(SettingsHistory.changed_at, SettingsHistory.id)
     ).all()
-    previous = to_row(RetrievalSettings(), DEFAULT_SYSTEM_PROMPT)
+    previous = to_row(_defaults(request), DEFAULT_SYSTEM_PROMPT)
     out = []
     for h, who in rows:
         changes = [
@@ -212,5 +221,5 @@ def revert(history_id: uuid.UUID, body: RevertIn, auth: Admin, db: Db, request: 
     target = db.get(SettingsHistory, history_id)
     if target is None:
         raise HTTPException(404, "Not found.")
-    old = current_row(db) or to_row(RetrievalSettings(), DEFAULT_SYSTEM_PROMPT)
+    old = current_row(db) or to_row(_defaults(request), DEFAULT_SYSTEM_PROMPT)
     return _save(db, request, auth.user, old, _checked(dict(target.settings), request), body.confirm_reindex)

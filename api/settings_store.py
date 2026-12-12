@@ -19,8 +19,38 @@ CACHE_SECONDS = 5.0
 MAX_PROMPT_CHARS = 4000
 # Changing these makes the stored passages and vectors out of date, so every document is processed again.
 REINDEX_FIELDS = ("embedding_model", "embedding_dim", "chunk_size", "chunk_overlap")
-EMBEDDING_MODELS = {"gemini": ["gemini-embedding-001"]}
-ANSWER_MODELS = {"gemini": ["gemini-3.5-flash-lite", "gemini-3.8-flash"]}
+EMBEDDING_MODELS = {
+    "gemini": ["gemini-embedding-001"],
+    "huggingface": ["BAAI/bge-small-en-v1.5", "BAAI/bge-base-en-v1.5", "sentence-transformers/all-MiniLM-L6-v2"],
+}
+ANSWER_MODELS = {
+    "gemini": ["gemini-3.5-flash-lite", "gemini-3.8-flash"],
+    "anthropic": ["claude-haiku-4-5-20251001", "claude-sonnet-5-5", "claude-opus-5-5"],
+}
+# Vector size each local model makes. Gemini's size is chosen by us, so it isn't listed.
+FIXED_EMBEDDING_DIMS = {
+    "BAAI/bge-small-en-v1.5": 384,
+    "BAAI/bge-base-en-v1.5": 768,
+    "sentence-transformers/all-MiniLM-L6-v2": 384,
+}
+
+
+def default_retrieval(embedder: str, answerer: str) -> RetrievalSettings:
+    """Settings for a fresh install: the models that belong to the chosen providers."""
+    changes: dict[str, Any] = {}
+    if embedder == "huggingface":
+        changes |= {"embedding_model": EMBEDDING_MODELS["huggingface"][0], "embedding_dim": 384}
+    if answerer == "anthropic":
+        changes["answer_model"] = ANSWER_MODELS["anthropic"][0]
+    return RetrievalSettings(**changes)
+
+
+def answer_model_for(provider: str, stored: str) -> str:
+    """The stored answer model if this provider offers it, otherwise the provider's first model.
+
+    Switching ANSWER_PROVIDER should not leave answers pointing at another vendor's model name."""
+    allowed = ANSWER_MODELS.get(provider)
+    return stored if not allowed or stored in allowed else allowed[0]
 
 
 class SettingsError(Exception):
@@ -37,7 +67,7 @@ def from_row(row: dict[str, Any]) -> tuple[RetrievalSettings, str]:
     return RetrievalSettings(**known), prompt
 
 
-def validate(values: dict[str, Any], provider: str) -> tuple[RetrievalSettings, str]:
+def validate(values: dict[str, Any], embedding_provider: str, answer_provider: str) -> tuple[RetrievalSettings, str]:
     """Check a full set of settings. Raises SettingsError with every problem in plain words."""
     try:
         retrieval, prompt = from_row(values)
@@ -51,10 +81,16 @@ def validate(values: dict[str, Any], provider: str) -> tuple[RetrievalSettings, 
         raise SettingsError("The answer instructions can't be empty.")
     if len(prompt) > MAX_PROMPT_CHARS:
         raise SettingsError(f"The answer instructions are longer than {MAX_PROMPT_CHARS:,} characters.")
-    if provider in ANSWER_MODELS and retrieval.answer_model not in ANSWER_MODELS[provider]:
-        raise SettingsError(f"Choose an answer model from the list: {', '.join(ANSWER_MODELS[provider])}.")
-    if provider in EMBEDDING_MODELS and retrieval.embedding_model not in EMBEDDING_MODELS[provider]:
-        raise SettingsError(f"Choose an embedding model from the list: {', '.join(EMBEDDING_MODELS[provider])}.")
+    answers, embeddings = ANSWER_MODELS.get(answer_provider), EMBEDDING_MODELS.get(embedding_provider)
+    if answers and retrieval.answer_model not in answers:
+        raise SettingsError(f"Choose an answer model from the list: {', '.join(answers)}.")
+    if embeddings and retrieval.embedding_model not in embeddings:
+        raise SettingsError(f"Choose an embedding model from the list: {', '.join(embeddings)}.")
+    fixed = FIXED_EMBEDDING_DIMS.get(retrieval.embedding_model)
+    if embedding_provider == "huggingface" and fixed and retrieval.embedding_dim != fixed:
+        raise SettingsError(
+            f"{retrieval.embedding_model} makes vectors of size {fixed}, so set the embedding size to {fixed}."
+        )
     return retrieval, prompt.strip()
 
 
@@ -63,9 +99,15 @@ def changed_fields(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
 
 
 class SettingsStore:
-    def __init__(self, sessions: sessionmaker[Session], fixed: RetrievalSettings | None = None):
+    def __init__(
+        self,
+        sessions: sessionmaker[Session],
+        fixed: RetrievalSettings | None = None,
+        defaults: RetrievalSettings | None = None,
+    ):
         self._sessions = sessions
         self._fixed = fixed
+        self._defaults = defaults or RetrievalSettings()
         self._cached: tuple[float, RetrievalSettings, str] | None = None
 
     def set_fixed(self, retrieval: RetrievalSettings, prompt: str | None = None) -> None:
@@ -85,7 +127,7 @@ class SettingsStore:
             return self._cached[1], self._cached[2]
         with self._sessions() as db:
             row = current_row(db)
-        retrieval, prompt = from_row(row) if row else (RetrievalSettings(), DEFAULT_SYSTEM_PROMPT)
+        retrieval, prompt = from_row(row) if row else (self._defaults, DEFAULT_SYSTEM_PROMPT)
         self._cached = (now, retrieval, prompt)
         return retrieval, prompt
 
@@ -105,6 +147,6 @@ def current_row(db: Session) -> dict[str, Any] | None:
     return found.settings if found else None
 
 
-def current(db: Session) -> tuple[RetrievalSettings, str]:
+def current(db: Session, defaults: RetrievalSettings | None = None) -> tuple[RetrievalSettings, str]:
     row = current_row(db)
-    return from_row(row) if row else (RetrievalSettings(), DEFAULT_SYSTEM_PROMPT)
+    return from_row(row) if row else (defaults or RetrievalSettings(), DEFAULT_SYSTEM_PROMPT)
