@@ -20,7 +20,7 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 | 8 | Evals harness, golden-set format, thresholds, CI gate | ✅ Done |
 | 9 | Admin pages: Users, Collections, Quality, Usage, Audit; usage events and cost | ✅ Done |
 | 10 | Azure: search backend, Blob, Service Bus, Key Vault, telemetry, infrastructure as code, deploy and rollback workflows | 🟨 Built and tested against stand-ins and emulators; **not yet deployed to a real Azure subscription** (see [docs/azure.md](docs/azure.md)) |
-| 11 | Hardening: security suite, load test, accessibility audit, runbook | ✅ Done locally; the load test has not been run against real models or Azure (see [docs/runbook.md](docs/runbook.md)) |
+| 11 | Hardening: security suite, load test script, runbook | 🟨 Done locally except the accessibility audit and the budget field on the Collections page (not built); the load test has not been run against real models or Azure (see [docs/runbook.md](docs/runbook.md)) |
 
 ## Run
 
@@ -195,10 +195,9 @@ It writes `report.json` and `report.html` (thresholds, results by question type,
 - **[docs/security.md](docs/security.md):** every security requirement in the spec, where it is enforced, and the
   test that proves it. Per-user limits are `QUESTIONS_PER_MINUTE` (20), `QUESTIONS_PER_DAY` (500) and
   `CHANGES_PER_MINUTE` (6); `ALLOWED_HOSTS` is required in production. A collection can have a monthly cost
-  budget (Collections page): when its estimated spend is reached, new questions about it are refused.
+  budget (set through the API, `PATCH /api/collections/{id}`; there is no field for it in the interface yet): when its estimated spend is reached, new questions about it are refused.
 - **[docs/runbook.md](docs/runbook.md):** deploy, roll back, restore (documents, the search index with
   `python -m api.reindex`, the database), on-call alerts and what to do about each.
-- **[docs/accessibility.md](docs/accessibility.md):** how the interface was audited against WCAG 2.2 AA.
 - **Load test:** `python scripts/loadtest.py --base http://localhost:5173 --admin-email <admin> --rate 4 --duration 900`
   creates throwaway users, asks a steady stream of questions, prints the 95th percentile time to the first word and
   the error rate, and exits 1 when it misses 2.5 s or 1%.

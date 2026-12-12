@@ -5,7 +5,7 @@ them all with `pytest` (they need the test database, see the README) and `cd web
 
 | Requirement | Where it is enforced | Test |
 | --- | --- | --- |
-| **Headers.** Content-Security-Policy, `nosniff`, `Referrer-Policy: no-referrer`, `frame-ancestors 'none'`, HSTS in production | API: `api/guards.py` (`SecurityHeadersMiddleware`, outermost so refusals carry them too). Web: `web/nginx.conf` (a policy that allows only the app's own scripts, no inline scripts) | `tests/api/test_hardening.py` (headers on every kind of response, HSTS in production only); `web/e2e/security.spec.ts` (no policy violations while using the real app) |
+| **Headers.** Content-Security-Policy, `nosniff`, `Referrer-Policy: no-referrer`, `frame-ancestors 'none'`, HSTS in production | API: `api/guards.py` (`SecurityHeadersMiddleware`, outermost so refusals carry them too). Web: `web/nginx.conf` (a policy that allows only the app's own scripts, no inline scripts) | `tests/api/test_hardening.py` (headers on every kind of response, HSTS in production only); `web/e2e/cookies.spec.ts` and `web/e2e-remote/deployed.spec.ts` (no browser complaints while using the real app) |
 | **Host allowlist** | `ALLOWED_HOSTS`; `HostAllowlistMiddleware`. Required in production (the app will not start without it). `/api/health` is exempt because the platform probes by container address | `test_hardening.py` (matching rules, refusal, health exemption, production start-up) |
 | **Origin and Sec-Fetch-Site checks** on state-changing requests | `OriginCheckMiddleware` in `api/deps.py`; CSRF token on every unsafe request | `tests/api/test_csrf_origin.py` |
 | **CORS closed** | No CORS middleware is installed; nothing sets `Access-Control-*` | `test_hardening.py::test_cors_is_closed` |
