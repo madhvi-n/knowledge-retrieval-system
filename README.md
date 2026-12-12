@@ -15,7 +15,7 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 | 3 | Auth and permissions: login, sessions, two-step codes, users and teams, roles, collections and access | ✅ Done |
 | 4 | Ingestion: uploads, file store, job queue, worker, parsers for all types, OCR, versioning | ✅ Done |
 | 5 | Ask API: NDJSON stream, conversations, permission-safe cache, fallback provider, abstention | ✅ Done |
-| 6 | UI part 1: shell, sidebar, Ask page, Sources panel, conversation list, composer, feedback | ⬜ Not started |
+| 6 | UI part 1: shell, sidebar, Ask page, Sources panel, conversation list, composer, feedback | ✅ Done |
 | 7 | UI part 2: Documents, document detail, Settings with history and estimate | ⬜ Not started |
 | 8 | Evals harness, golden-set format, thresholds, CI gate | ⬜ Not started |
 | 9 | Admin pages: Collections, Quality, Usage, Audit; usage events and cost | ⬜ Not started |
@@ -35,7 +35,7 @@ docker compose run --rm api python -m api.users create-admin --email you@example
 ```
 
 - API: http://localhost:8000/api/health (docs at `/api/docs` outside production)
-- Web: http://localhost:5173
+- Web: http://localhost:5173 (the web container proxies `/api` to the API)
 - The `api` container applies migrations on start.
 
 ## Sign-in and permissions
@@ -52,6 +52,24 @@ Accounts live in the app. Admins invite users (the API returns a one-time setup 
 - Sessions: HttpOnly, Secure, SameSite=Strict cookie; 8 hours idle, 7 days at most. State-changing requests also need the `X-CSRF-Token` header (returned by sign-in and `GET /api/me`).
 - Five failed sign-ins lock the account for 15 minutes. Optional two-step codes from an authenticator app.
 - A collection a user cannot read looks exactly like one that does not exist (404). All access decisions are made in `api/permissions.py`.
+
+## The web app
+
+React 19 + TypeScript + Vite in `web/`. Sign in, ask questions and see the passages behind each answer, in a light or dark theme, on a desktop or a phone.
+
+```bash
+cd web
+npm ci
+npm run dev          # http://localhost:5173, proxies /api to http://localhost:8000 (set API_URL to change)
+npm test             # unit and component tests (Vitest)
+npx playwright install chromium   # once
+npm run e2e          # browser tests in light, dark and phone width; the API is simulated
+npm run build && npm run size     # production build; fails if the first load is over 250 KB gzipped
+```
+
+- **Ask page:** streamed answers with stages while waiting, numbered citations that select the passage in the Sources panel (the supporting sentence is highlighted), a "Why this passage was used" breakdown, final order or before reranking, conversation history (search, rename, delete), a composer with collection scope, a stop button, thumbs up and down with reasons, Regenerate, and a distinct state when the documents don't cover the question.
+- **Sign-in:** email and password, the 6-digit code when two-step codes are on, and the forced "Set your password" page. Documents, Settings and the admin pages arrive in later milestones.
+- Theme follows your device; the button in the sidebar overrides it.
 
 ## Documents and ingestion
 
