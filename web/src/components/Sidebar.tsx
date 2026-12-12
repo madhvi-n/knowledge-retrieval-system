@@ -97,10 +97,10 @@ export function Sidebar({ documents }: { documents: number | null }) {
       <div className="spacer" />
       <StatusBlock />
       <div className="me">
-        <div className="who">
+        <NavLink className="who" to="/account" title="Your account">
           <b>{me?.user.name}</b>
           <span>{me?.user.role}</span>
-        </div>
+        </NavLink>
         <button className="btn ghost icon" onClick={nextTheme} aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"} title={isDark ? "Light theme" : "Dark theme"}>
           {isDark ? <IconSun size={16} stroke={1.5} /> : <IconMoon size={16} stroke={1.5} />}
         </button>
