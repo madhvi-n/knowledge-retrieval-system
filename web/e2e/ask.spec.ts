@@ -141,6 +141,8 @@ test.describe("citations and sources", () => {
     await expect(detail.getByText("#2 · RRF 0.0325")).toBeVisible();
     await expect(detail.getByRole("link", { name: "Open page 4 in the document" })).toHaveAttribute("href", "/documents/doc-1?page=4&passage=chunk-1");
 
+    // On a phone the open sheet covers the answer, so close it before choosing another citation.
+    if (small(page)) await page.getByRole("button", { name: "Close sources" }).click();
     await answer.getByRole("button", { name: "Source 2" }).click();
     await expect(panel.getByLabel("Passage 2")).toBeVisible();
     await expect(answer.getByRole("button", { name: "Source 1" })).toHaveAttribute("aria-pressed", "false");

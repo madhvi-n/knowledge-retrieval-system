@@ -30,6 +30,11 @@ services:
       FILE_STORE_DIR: /data/files
       INDEX_DIR: /data/index
     volumes: [appdata:/data]
+    # The api applies the database migrations when it starts, so it is healthy only once they are done.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/health')"]
+      interval: 5s
+      retries: 20
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -40,8 +45,7 @@ services:
     environment: *data-paths
     volumes: [appdata:/data]
     depends_on:
-      postgres: {condition: service_healthy}
-      redis: {condition: service_healthy}
+      api: {condition: service_healthy}
   web:
     build: web
     ports: ["5173:80"]
