@@ -7,7 +7,11 @@ RUN pip install --no-cache-dir --retries 10 --timeout 60 --require-hashes -r req
 # Build with --build-arg EMBED_MODEL=BAAI/bge-base-en-v1.5 to ship a different one.
 ARG EMBED_MODEL=BAAI/bge-small-en-v1.5
 ENV FASTEMBED_CACHE_PATH=/opt/models
-RUN python -c "from fastembed import TextEmbedding; TextEmbedding('${EMBED_MODEL}')" && chmod -R a+rX /opt/models
+# Hugging Face answers 429 to busy shared build machines, so try a few times before giving up.
+RUN ok=0; for i in 1 2 3 4 5; do \
+      if python -c "from fastembed import TextEmbedding; TextEmbedding('${EMBED_MODEL}')"; then ok=1; break; fi; \
+      sleep $((i * 15)); \
+    done; [ "$ok" = 1 ] && chmod -R a+rX /opt/models
 ENV HF_HUB_OFFLINE=1
 COPY alembic.ini .
 COPY api api

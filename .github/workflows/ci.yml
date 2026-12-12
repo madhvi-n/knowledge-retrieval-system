@@ -34,10 +34,24 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
-      - uses: actions/cache@v4
-        with: {path: .models, key: fastembed-bge-small-v1}
       - run: pip install --require-hashes -r requirements.txt
+      - id: models
+        uses: actions/cache/restore@v4
+        with: {path: .models, key: fastembed-bge-small-v1}
+      # Hugging Face rate-limits shared CI addresses (HTTP 429), so fetch with retries, then keep the files.
+      - name: Fetch the embedding model
+        if: steps.models.outputs.cache-hit != 'true'
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5')" && exit 0
+            echo "attempt $attempt failed; waiting"; sleep $((attempt * 20))
+          done
+          exit 1
+      - uses: actions/cache/save@v4
+        if: steps.models.outputs.cache-hit != 'true'
+        with: {path: .models, key: fastembed-bge-small-v1}
       - run: python -m evals.run --config evals/configs/local.json --out eval-reports
+        env: {HF_HUB_OFFLINE: "1"}
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: eval-report, path: eval-reports}

@@ -36,7 +36,7 @@ class HuggingFaceProvider(ModelProvider):
                     self._models[name] = TextEmbedding(model_name=name, cache_dir=self._cache_dir)
                 except Exception as e:  # noqa: BLE001 - usually the files are missing and downloads are off
                     raise RuntimeError(
-                        f"The model {name} isn't available on this machine. "
+                        f"The model {name} isn't available on this machine ({type(e).__name__}). "
                         f"Rebuild the image with --build-arg EMBED_MODEL={name}."
                     ) from e
         return self._models[name]
