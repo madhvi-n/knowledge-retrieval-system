@@ -24,7 +24,7 @@ export function Ask() {
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [scope, setScope] = useState<string[]>([]);
   const [listOpen, setListOpen] = useState(wide);
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(wide); // a side column on wide screens, a bottom sheet on small ones
   const [selected, setSelected] = useState<{ key: string; n: number } | null>(null);
   const [announcement, setAnnouncement] = useState("");
 
@@ -85,7 +85,7 @@ export function Ask() {
   const empty = useMemo(() => turns.length === 0 && !ask.loading, [turns.length, ask.loading]);
 
   return (
-    <div className={`ask${listOpen ? "" : " list-closed"}`}>
+    <div className={`ask${listOpen ? "" : " list-closed"}${panelOpen ? "" : " sources-closed"}`}>
       <ConversationList
         hidden={!listOpen}
         onClose={() => setListOpen(false)}
@@ -104,7 +104,7 @@ export function Ask() {
             <IconLayoutSidebar size={18} stroke={1.5} />
           </button>
           <h1>{title}</h1>
-          <button className="btn only-small" onClick={() => setPanelOpen(true)} disabled={!active?.sources.length}>
+          <button className="btn" aria-label={panelOpen ? "Hide sources" : "Show sources"} aria-expanded={panelOpen} onClick={() => setPanelOpen((o) => !o)}>
             <IconLayoutSidebarRight size={16} stroke={1.5} /> Sources
           </button>
           <button className="btn" onClick={newChat}><IconPlus size={16} stroke={1.5} /> New chat</button>

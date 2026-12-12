@@ -148,6 +148,27 @@ test.describe("citations and sources", () => {
     await expect(answer.getByRole("button", { name: "Source 1" })).toHaveAttribute("aria-pressed", "false");
   });
 
+  test("the sources column can be hidden and shown again", async ({ page }) => {
+    test.skip(small(page), "on a phone the sources are a sheet, covered by the phone test");
+    await mockApi(page);
+    await page.goto("/ask");
+    await ask(page);
+    const panel = page.getByRole("complementary", { name: "Sources" });
+    const toggle = page.getByRole("button", { name: /(Hide|Show) sources/ });
+    await expect(panel).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    await page.getByRole("button", { name: "Hide sources" }).click();
+    await expect(panel).toBeHidden();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const thread = page.getByRole("region", { name: "Question and answer" });
+    expect((await thread.boundingBox())!.x + (await thread.boundingBox())!.width).toBeGreaterThan(1200); // the answer takes the freed width
+
+    await thread.getByRole("button", { name: "Source 1" }).click(); // choosing a citation opens it again
+    await expect(panel).toBeVisible();
+    await expect(page.getByRole("button", { name: "Hide sources" })).toBeVisible();
+  });
+
   test("the order toggle shows the passages before reranking", async ({ page }) => {
     await mockApi(page);
     await page.goto("/ask");
@@ -368,10 +389,10 @@ test.describe("themes", () => {
     const html = page.locator("html");
     const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     const before = await bg();
-    const dark = before === "rgb(13, 8, 24)";
+    const dark = before === "rgb(18, 18, 18)";
     await page.getByRole("button", { name: dark ? "Switch to light theme" : "Switch to dark theme" }).click();
     await expect(html).toHaveAttribute("data-theme", dark ? "light" : "dark");
-    expect(await bg()).toBe(dark ? "rgb(244, 242, 248)" : "rgb(13, 8, 24)");
+    expect(await bg()).toBe(dark ? "rgb(244, 242, 248)" : "rgb(18, 18, 18)");
     await page.reload();
     await expect(html).toHaveAttribute("data-theme", dark ? "light" : "dark");
   });
@@ -379,7 +400,7 @@ test.describe("themes", () => {
   test("follows the device setting when nothing was chosen", async ({ page }, info) => {
     await mockApi(page);
     await page.goto("/ask");
-    const expected = info.project.name === "dark" ? "rgb(13, 8, 24)" : "rgb(244, 242, 248)";
+    const expected = info.project.name === "dark" ? "rgb(18, 18, 18)" : "rgb(244, 242, 248)";
     expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(expected);
     await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
   });

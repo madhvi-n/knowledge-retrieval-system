@@ -9,7 +9,7 @@ interface Props {
   turn: Turn | null;
   selected: number | null;
   onSelect: (n: number) => void;
-  open: boolean; // small screens: the panel is a bottom sheet
+  open: boolean; // wide screens: a collapsible side column; small screens: a bottom sheet
   onClose: () => void;
 }
 
@@ -62,11 +62,11 @@ export function SourcesPanel({ turn, selected, onSelect, open, onClose }: Props)
   const current = sources.find((s) => s.n === selected && s.available !== false) ?? null;
 
   return (
-    <aside className={`sources${open ? " open" : ""}`} aria-label="Sources">
+    <aside className={`sources${open ? " open" : " closed"}`} aria-label="Sources">
       <header>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <h2 style={{ flex: 1 }}>Sources</h2>
-          <button className="btn ghost icon sm only-small" aria-label="Close sources" onClick={onClose}><IconX size={16} stroke={1.5} /></button>
+          <button className="btn ghost icon sm" aria-label="Close sources" onClick={onClose}><IconX size={16} stroke={1.5} /></button>
         </div>
         {turn && <div className="for">{turn.question}</div>}
         {turn && sources.length > 0 && <div className="muted">{sources.length} {sources.length === 1 ? "passage" : "passages"}, {cited} cited</div>}
