@@ -117,3 +117,7 @@ Choices made where the spec was ambiguous. Newest last.
 - **Docker Compose now works end to end** (checked here with Colima): the API reports healthy only after its migrations, the worker waits for that, and the web container proxies `/api` with Docker's DNS re-asked every few seconds (nginx otherwise kept the API's old address after a restart and answered 502). `api.dev_seed` takes `--password-stdin` for scripts.
 - **`.env` no longer affects tests** (they ignore it), so a developer's local settings cannot change results.
 - **Not done:** the admin pages (Users, Collections, Quality, Usage, Audit) are milestone 9, so users, teams, collections and access still need API calls; there is no page for a person to request access; and "Open page in the document" opens the document page at the passage, not a rendered copy of the original file.
+
+## Theme: violet instead of green
+
+- **The accent is violet, taken from the portfolio palette** (`#6d28d9` in light, `#a78bfa` in dark, with tints `#ece6f7` and `#2a1b45`), and the neutrals lean slightly violet, so Retriv no longer looks like another-app's green. Layout, type, radii and spacing are unchanged. The contrast test (every text and surface pair at 4.5:1 or better, in light, dark and system-dark) passes with the new colours.

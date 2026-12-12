@@ -368,10 +368,10 @@ test.describe("themes", () => {
     const html = page.locator("html");
     const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     const before = await bg();
-    const dark = before === "rgb(18, 20, 19)";
+    const dark = before === "rgb(13, 8, 24)";
     await page.getByRole("button", { name: dark ? "Switch to light theme" : "Switch to dark theme" }).click();
     await expect(html).toHaveAttribute("data-theme", dark ? "light" : "dark");
-    expect(await bg()).toBe(dark ? "rgb(242, 243, 241)" : "rgb(18, 20, 19)");
+    expect(await bg()).toBe(dark ? "rgb(244, 242, 248)" : "rgb(13, 8, 24)");
     await page.reload();
     await expect(html).toHaveAttribute("data-theme", dark ? "light" : "dark");
   });
@@ -379,7 +379,7 @@ test.describe("themes", () => {
   test("follows the device setting when nothing was chosen", async ({ page }, info) => {
     await mockApi(page);
     await page.goto("/ask");
-    const expected = info.project.name === "dark" ? "rgb(18, 20, 19)" : "rgb(242, 243, 241)";
+    const expected = info.project.name === "dark" ? "rgb(13, 8, 24)" : "rgb(244, 242, 248)";
     expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(expected);
     await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
   });
