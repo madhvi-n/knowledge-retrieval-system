@@ -10,3 +10,6 @@ web/dist/
 data/
 *.egg-info/
 .index/
+
+web/test-results/
+web/playwright-report/
