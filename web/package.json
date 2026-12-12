@@ -9,7 +9,8 @@
     "lint": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
-    "size": "node scripts/check-size.mjs"
+    "size": "node scripts/check-size.mjs",
+    "e2e:full": "playwright test -c playwright.fullstack.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.1",

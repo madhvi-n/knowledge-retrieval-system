@@ -150,14 +150,14 @@ test.describe("adding documents", () => {
 });
 
 test.describe("changing a document", () => {
-  test("replace sends a new file", async ({ page }) => {
+  test("replace sends the chosen file for that document", async ({ page }) => {
     await mockApi(page, editor);
     const calls = await mockDocuments(page);
     await page.goto("/documents");
-    await page.getByLabel("Choose the replacement file").setInputFiles({ name: "handbook-v2.pdf", mimeType: PDF, buffer: Buffer.from("%PDF-1.4 v2") });
-    // no row chosen yet: nothing happens
-    expect(calls.replaced).toEqual([]);
-    await page.getByRole("button", { name: "Replace Employee handbook.pdf" }).click({ trial: true });
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Replace Employee handbook.pdf" }).click()]);
+    await chooser.setFiles({ name: "handbook-v2.pdf", mimeType: PDF, buffer: Buffer.from("%PDF-1.4 v2") });
+    await expect.poll(() => calls.replaced).toEqual(["d1"]);
+    await expect(page.getByText("A new version of “Employee handbook.pdf” is being processed.")).toBeVisible();
   });
 
   test("re-index asks the server to process the document again", async ({ page }) => {
