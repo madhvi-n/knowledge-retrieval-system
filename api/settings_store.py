@@ -39,7 +39,13 @@ def default_retrieval(embedder: str, answerer: str) -> RetrievalSettings:
     """Settings for a fresh install: the models that belong to the chosen providers."""
     changes: dict[str, Any] = {}
     if embedder == "huggingface":
-        changes |= {"embedding_model": EMBEDDING_MODELS["huggingface"][0], "embedding_dim": 384}
+        # 0.64 is where evals/run.py found the best balance for bge-small: it declines unrelated questions
+        # without declining real ones (see docs/decisions.md). Other models score on other scales.
+        changes |= {
+            "embedding_model": EMBEDDING_MODELS["huggingface"][0],
+            "embedding_dim": 384,
+            "relevance_threshold": 0.64,
+        }
     if answerer == "anthropic":
         changes["answer_model"] = ANSWER_MODELS["anthropic"][0]
     return RetrievalSettings(**changes)

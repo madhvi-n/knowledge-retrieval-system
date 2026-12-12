@@ -134,9 +134,10 @@ def test_a_fresh_install_defaults_follow_the_chosen_providers() -> None:
     from api.settings_store import default_retrieval
 
     local = default_retrieval("huggingface", "anthropic")
-    assert (local.embedding_model, local.embedding_dim, local.answer_model) == (
+    assert (local.embedding_model, local.embedding_dim, local.answer_model, local.relevance_threshold) == (
         "BAAI/bge-small-en-v1.5",
         384,
         "claude-haiku-4-5-20251001",
+        0.64,
     )
     assert default_retrieval("gemini", "gemini").embedding_model == "gemini-embedding-001"
