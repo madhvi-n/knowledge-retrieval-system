@@ -195,7 +195,12 @@ def test_a_user_with_both_a_direct_and_a_team_grant_sees_the_collection_once(org
 # --------------------------------------------------------------- every route
 
 
-PUBLIC = {("GET", "/api/health"), ("POST", "/api/auth/login"), ("POST", "/api/auth/set-password")}
+PUBLIC = {
+    ("GET", "/api/health"),
+    ("GET", "/api/public-config"),
+    ("POST", "/api/auth/login"),
+    ("POST", "/api/auth/set-password"),
+}
 
 
 def _routes(world: World) -> list[tuple[str, str]]:
