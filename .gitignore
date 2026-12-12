@@ -16,3 +16,6 @@ web/playwright-report/
 
 # macOS
 .DS_Store
+
+# Local deployment artefacts (the generated admin password)
+web/.deploy/

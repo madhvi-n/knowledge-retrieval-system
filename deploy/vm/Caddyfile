@@ -1,0 +1,8 @@
+# Automatic HTTPS (Let's Encrypt) for the address in SITE_ADDRESS, for example <your-domain>.
+# The web container already proxies /api to the API, so everything goes to it.
+{$SITE_ADDRESS} {
+	encode gzip
+	reverse_proxy web:80 {
+		flush_interval -1   # answers stream; do not hold them back
+	}
+}

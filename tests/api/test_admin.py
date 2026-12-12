@@ -1,8 +1,10 @@
+import uuid
+
 import pytest
 from sqlalchemy import text
 
 from api.users import CreateAdminError, create_admin
-from tests.api.conftest import PASSWORD, World
+from tests.api.conftest import PASSWORD, Person, World
 
 
 def test_invites_reject_duplicate_and_bad_emails(world: World) -> None:
@@ -117,3 +119,27 @@ def test_create_admin_refuses_a_duplicate_email(world: World) -> None:
     world.add_user("reader", "dup@example.com")
     with world.db() as db, pytest.raises(CreateAdminError, match="already exists"):
         create_admin(db, world.app.state.hasher, email="dup@example.com", name="Dup", password=PASSWORD)
+
+
+def test_the_first_admin_can_be_created_from_a_script_without_a_terminal(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import io
+
+    from api import users
+    from api.config import get_settings
+
+    monkeypatch.setenv("DATABASE_URL", world.settings.database_url)
+    get_settings.cache_clear()
+    passphrase = "a long enough passphrase for tests 42"
+    monkeypatch.setattr("sys.stdin", io.StringIO(passphrase + "\n"))
+    assert users.main(["create-admin", "--email", "cli@example.com", "--name", "Cli Admin", "--password-stdin"]) == 0
+    out = capsys.readouterr()
+    assert passphrase not in out.out + out.err  # never echoed
+    admin = world.login(Person(uuid.UUID(int=0), "cli@example.com", passphrase))  # can sign in with it
+    assert admin.get("/me").json()["user"]["role"] == "admin"
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("short\n"))
+    assert users.main(["create-admin", "--email", "weak@example.com", "--name", "Weak", "--password-stdin"]) == 1
+    assert "weak@example.com" not in str(world.audit_actions())
+    get_settings.cache_clear()

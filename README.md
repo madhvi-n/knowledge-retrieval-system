@@ -188,6 +188,7 @@ It writes `report.json` and `report.html` (thresholds, results by question type,
 
 ## Azure, security and operating it
 
+- **[docs/vm-deploy.md](docs/vm-deploy.md):** the test deployment on the shared Azure VM (Playwright and GitHub Actions), what is on the VM, rollback and the one-time Azure sign-in.
 - **[docs/azure.md](docs/azure.md):** what runs where (Container Apps, Postgres, AI Search, Blob Storage, Service Bus,
   Redis, Key Vault), the settings that choose Azure (`SEARCH_BACKEND`, `FILE_STORE`, `JOB_QUEUE`), the one-time
   setup, and how releases and rollbacks work. Nothing has been deployed to a real subscription yet.

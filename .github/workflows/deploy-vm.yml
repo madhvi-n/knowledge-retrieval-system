@@ -1,0 +1,66 @@
+name: deploy-vm
+
+# Deploys Retriv to the shared Azure VM, into its own folder and its own Compose project, so another app on the same
+# machine is never touched. Runs by itself after CI passes on main, or by hand (action: deploy or rollback).
+# GitHub signs in to Azure with OIDC and reaches the VM with `az ssh vm`, as the another-app pipeline does; no cloud
+# secret is stored here. One-time setup (a federated credential on an Entra app that may sign in to this one VM) is
+# in docs/vm-deploy.md. The repository variables below must exist, otherwise the job stops before doing anything.
+on:
+  workflow_run:
+    workflows: [ci]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-vm
+  cancel-in-progress: false
+
+jobs:
+  vm:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: vm
+    env:
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      VM: ${{ vars.AZURE_VM_NAME }}
+      DIR: retriv
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Install the az ssh extension
+        run: az extension add --name ssh --yes
+      - name: Run on the VM
+        env:
+          ACTION: ${{ inputs.action || 'deploy' }}
+        run: |
+          ssh_vm() { az ssh vm -g "$RG" -n "$VM" --local-user "${VM_USER:-azureuser}" -- "$@"; }
+          if [ "$ACTION" = "rollback" ]; then
+            ssh_vm "cd ~/$DIR && ./retriv.sh rollback"
+            exit 0
+          fi
+          release="releases/${SHA:0:12}"
+          tar --exclude=.git --exclude=node_modules --exclude=web/.deploy --exclude=docs/images --exclude=evals -czf /tmp/src.tgz .
+          ssh_vm "mkdir -p ~/$DIR/$release" < /dev/null
+          ssh_vm "tar -xzf - -C ~/$DIR/$release && cp ~/$DIR/$release/deploy/vm/retriv.sh ~/$DIR/retriv.sh && chmod +x ~/$DIR/retriv.sh" < /tmp/src.tgz
+          ssh_vm "cd ~/$DIR && ./retriv.sh deploy \$PWD/$release"
+      - name: Check it answers (through the VM, since the app is not public)
+        run: |
+          az ssh vm -g "$RG" -n "$VM" --local-user "${VM_USER:-azureuser}" -- \
+            "curl -fsS http://127.0.0.1:8081/api/health"

@@ -2,8 +2,12 @@
 
     python -m api.users create-admin --email you@example.com --name "Your Name"
 
-The password is typed at a prompt. There is no default account and no way to pass a
-password as an argument or an environment variable.
+The password is typed at a prompt, or read from standard input with --password-stdin (for automation that has no
+terminal):
+
+    printf '%s' "$PASSWORD" | python -m api.users create-admin --email ... --name ... --password-stdin
+
+There is no default account and no way to pass a password as an argument or an environment variable.
 """
 
 import argparse
@@ -58,12 +62,16 @@ def main(argv: list[str] | None = None) -> int:
     cmd = sub.add_parser("create-admin", help="create an admin account")
     cmd.add_argument("--email", required=True)
     cmd.add_argument("--name", required=True)
+    cmd.add_argument("--password-stdin", action="store_true", help="read the password from standard input")
     args = parser.parse_args(argv)
 
-    password = getpass.getpass("Password: ")
-    if password != getpass.getpass("Repeat password: "):
-        print("The passwords don't match.", file=sys.stderr)
-        return 1
+    if args.password_stdin:
+        password = sys.stdin.read().rstrip("\r\n")
+    else:
+        password = getpass.getpass("Password: ")
+        if password != getpass.getpass("Repeat password: "):
+            print("The passwords don't match.", file=sys.stderr)
+            return 1
 
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
@@ -71,11 +79,12 @@ def main(argv: list[str] | None = None) -> int:
     settings = get_settings()
     with sessionmaker(create_engine(settings.database_url))() as db:
         try:
-            user = create_admin(db, make_hasher(settings), email=args.email, name=args.name, password=password)
+            created = create_admin(db, make_hasher(settings), email=args.email, name=args.name, password=password)
+            email = created.email  # read while the session is still open
         except CreateAdminError as err:
             print(err, file=sys.stderr)
             return 1
-    print(f"Created admin {user.email}. Sign in with that email and the password you just typed.")
+    print(f"Created admin {email}. Sign in with that email and the password you just typed.")
     return 0
 
 
