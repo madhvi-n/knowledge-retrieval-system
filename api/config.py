@@ -1,5 +1,6 @@
 """Settings read from environment variables only."""
 
+import json
 import os
 from functools import lru_cache
 
@@ -58,6 +59,8 @@ class Settings(BaseSettings):
     reindex_tokens_per_minute: int = 100_000
     document_intelligence_endpoint: str = ""  # Azure Document Intelligence, for scanned PDFs
     document_intelligence_key: str = ""
+    # JSON such as {"my-model": [1.0, 5.0]}: USD per million (input, output) tokens, over core/pricing.py's table.
+    model_prices_json: str = ""
     argon2_memory_kib: int = 65536
     argon2_time_cost: int = 3
 
@@ -68,6 +71,12 @@ class Settings(BaseSettings):
     @property
     def answerer_name(self) -> str:
         return self.answer_provider or self.model_provider
+
+    @property
+    def model_prices(self) -> dict[str, tuple[float, float]]:
+        if not self.model_prices_json.strip():
+            return {}
+        return {str(k): (float(v[0]), float(v[1])) for k, v in json.loads(self.model_prices_json).items()}
 
     @property
     def is_production(self) -> bool:
@@ -93,6 +102,10 @@ class Settings(BaseSettings):
             raise RuntimeError("FALLBACK_MODEL is required when FALLBACK_PROVIDER is set")
         if not self.totp_encryption_key:
             raise RuntimeError("TOTP_ENCRYPTION_KEY is required")
+        try:
+            _ = self.model_prices
+        except (ValueError, TypeError, IndexError, AttributeError):
+            raise RuntimeError("MODEL_PRICES_JSON must be a JSON object of model: [input, output]") from None
 
 
 @lru_cache

@@ -229,7 +229,13 @@ def save_to_database(result: dict[str, Any], database_url: str) -> str:
     with Session(engine) as db:
         run = EvalRun(
             config_hash=result["config_hash"],
-            metrics={**result["metrics"], "name": result["name"], "passed": result["passed"], "judge": result["judge"]},
+            metrics={
+                **result["metrics"],
+                "name": result["name"],
+                "passed": result["passed"],
+                "judge": result["judge"],
+                "thresholds": result["thresholds"],
+            },
         )
         db.add(run)
         db.flush()

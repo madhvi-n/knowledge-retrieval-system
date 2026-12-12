@@ -13,7 +13,7 @@ from api.index import IndexView, LocalFileIndex
 from api.models import ModelHub
 from api.permissions import NotVisible
 from api.ratelimit import MemoryRateLimiter, RateLimiter, RedisRateLimiter
-from api.routes import admin, ask, auth, collections, conversations, documents, health, me
+from api.routes import admin, ask, auth, collections, conversations, documents, health, insights, me
 from api.routes import settings as settings_routes
 from api.security import SecretBox, hash_password, make_hasher
 from api.settings_store import SettingsStore, default_retrieval
@@ -91,6 +91,7 @@ def create_app(
         auth.router,
         me.router,
         admin.router,
+        insights.router,
         collections.router,
         documents.router,
         ask.router,

@@ -24,11 +24,12 @@ from core.parsing.errors import ParseError
 from core.parsing.ocr import OcrEngine, OcrError
 from core.parsing.sandbox import parse_in_sandbox
 from core.pipeline import chunk_id
+from core.pricing import cost_usd
 from core.providers.base import ModelProvider
 from core.search.base import Chunk as IndexChunk
 from core.search.base import SearchBackend, Vector
 from core.settings import RetrievalSettings
-from db.models import Chunk, Document, DocumentVersion
+from db.models import Chunk, Document, DocumentVersion, UsageEvent
 from db.queue import ClaimedJob, JobQueue
 
 log = logging.getLogger("retriv.worker")
@@ -236,6 +237,21 @@ class Ingestor:
                     text_hash=hashlib.sha256(c.text.encode()).hexdigest(),
                 )
                 for c in chunks
+            )
+            tokens = sum(c.token_count for c in chunks)
+            model = self.retrieval.embedding_model
+            db.add(
+                UsageEvent(
+                    user_id=version.uploaded_by,
+                    collection_ids=[str(document.collection_id)],
+                    kind="embed",
+                    provider=self.provider.name,
+                    model=model,
+                    input_tokens=tokens,
+                    output_tokens=0,
+                    cost_usd=cost_usd(model, tokens, 0, self.config.model_prices),
+                    created_at=self.clock(),
+                )
             )
             document.current_version_id = version.id
             document.status = "ready"

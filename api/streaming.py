@@ -19,12 +19,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.settings_store import answer_model_for
-from core.answer import Delta, Done, Turn, answer_stream
+from core.answer import Delta, Done, Turn, answer_stream, build_system_prompt, build_user_prompt
+from core.chunking import count_tokens
 from core.evidence import supporting_sentence
 from core.memory import summarise
+from core.pricing import cost_usd
 from core.rerank import select_passages
 from core.search.base import SearchHit
-from db.models import Conversation, Document, Message, MessageSource
+from db.models import Conversation, Document, Message, MessageSource, UsageEvent
 
 log = logging.getLogger("retriv.ask")
 
@@ -143,6 +145,22 @@ def _save_answer(
     return message.id
 
 
+def _usage(
+    state: Any, run: AskRun, *, kind: str, provider: str, model: str, tokens_in: int, tokens_out: int
+) -> UsageEvent:
+    return UsageEvent(
+        user_id=run.user_id,
+        collection_ids=list(run.allowed),
+        kind=kind,
+        provider=provider,
+        model=model,
+        input_tokens=tokens_in,
+        output_tokens=tokens_out,
+        cost_usd=cost_usd(model, tokens_in, tokens_out, state.settings.model_prices),
+        created_at=state.clock(),
+    )
+
+
 def _memory_summary(retrieval: Any, db: Session, run: AskRun, provider: Any) -> str | None:
     """Fold turns that fell out of the memory window into the conversation's summary."""
     window = retrieval.memory_window * 2
@@ -212,6 +230,7 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
                 return
 
         passages: list[SearchHit] = []
+        embed_tokens, embedder_name = 0, ""
         if run.allowed:
             yield ev("stage", stage="searching_meaning")
             try:
@@ -222,6 +241,8 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
                 log.error("embed_failed error=%s", type(e).__name__)
                 yield ev("error", code="search_unavailable", message=SEARCH_DOWN)
                 return
+            embedder_name = getattr(state.models.embedder(), "name", state.settings.embedder_name)
+            embed_tokens = count_tokens(run.question)  # estimated: providers do not report tokens
             if getattr(backend, "dim", retrieval.embedding_dim) != retrieval.embedding_dim:
                 yield ev("error", code="index_rebuilding", message=REBUILDING)
                 return
@@ -270,6 +291,25 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
         for s in sources:
             if s["n"] in result.cited:
                 s["highlight"] = supporting_sentence(s["text"], text, s["n"])
+        if run.allowed:
+            db.add(
+                _usage(
+                    state, run, kind="embed", provider=embedder_name,
+                    model=retrieval.embedding_model, tokens_in=embed_tokens, tokens_out=0,
+                )
+            )  # fmt: skip
+        if not result.abstained:
+            # Token counts are ESTIMATES (providers report none): system prompt and prompt in, answer out.
+            prompt_text = build_user_prompt(
+                run.question, passages, run.history, window=retrieval.memory_window, summary=summary
+            )
+            db.add(
+                _usage(
+                    state, run, kind="answer", provider=result.provider, model=result.model,
+                    tokens_in=count_tokens(build_system_prompt(prompt)) + count_tokens(prompt_text),
+                    tokens_out=count_tokens(text),
+                )
+            )  # fmt: skip
         message_id = _save_answer(
             db, run, text=text, sources=sources, cited=result.cited, model=result.model, provider=result.provider,
             cached=False, abstained=result.abstained, latency_ms=elapsed(), ttft_ms=ttft, now=state.clock(),
