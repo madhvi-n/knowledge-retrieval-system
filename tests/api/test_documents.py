@@ -11,7 +11,8 @@ from tests.api.site import Site, attach
 
 
 def test_an_editor_uploads_a_file_and_it_is_queued(site: Site) -> None:
-    r = site.upload(site.editor, ("policy.docx", files.docx_bytes()))
+    content = files.docx_bytes()  # built once: a new Word file carries a timestamp, so two builds can differ
+    r = site.upload(site.editor, ("policy.docx", content))
     assert r.status_code == 200
     (result,) = r.json()
     assert result["status"] == "queued" and result["name"] == "policy.docx"
@@ -19,7 +20,7 @@ def test_an_editor_uploads_a_file_and_it_is_queued(site: Site) -> None:
     assert doc.status == "queued" and doc.created_by == site.editor.id
     (version,) = site.versions(doc.id)
     assert version.mime_type.endswith("wordprocessingml.document") and len(version.sha256) == 64
-    assert site.world.store.get(version.file_key) == files.docx_bytes()
+    assert site.world.store.get(version.file_key) == content
     jobs = site.as_(site.editor).get(f"/jobs?collection_id={site.collection}").json()
     assert [(j["document_name"], j["state"]) for j in jobs] == [("policy.docx", "queued")]
 
