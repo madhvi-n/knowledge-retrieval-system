@@ -1,6 +1,6 @@
 """The job queue behind ingestion.
 
-`PostgresJobQueue` is for development and tests; Azure Service Bus arrives in milestone 10.
+`PostgresJobQueue` is for development and tests; `ServiceBusJobQueue` (db/queue_servicebus.py) adds Azure Service Bus.
 
 A job is a row in `ingestion_jobs`. Workers take the oldest row whose `run_after` has passed,
 using SELECT ... FOR UPDATE SKIP LOCKED so two workers never get the same job. While a job is
@@ -8,6 +8,7 @@ processing, `run_after` is a lease: a worker that dies stops renewing it, and th
 handed out again.
 """
 
+import time
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -41,6 +42,10 @@ class JobQueue(ABC):
     @abstractmethod
     def progress(self, job_id: uuid.UUID, stage: str, percent: int) -> None:
         """Record where the job is; also renews its lease."""
+
+    def wait(self, seconds: float) -> None:
+        """Rest between polls. A queue that can be woken early overrides this."""
+        time.sleep(seconds)
 
     @abstractmethod
     def finish(self, job_id: uuid.UUID) -> None: ...

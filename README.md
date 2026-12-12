@@ -19,7 +19,7 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 | 7 | UI part 2: Documents, document detail, Settings with history and estimate | ✅ Done |
 | 8 | Evals harness, golden-set format, thresholds, CI gate | ✅ Done |
 | 9 | Admin pages: Users, Collections, Quality, Usage, Audit; usage events and cost | ✅ Done |
-| 10 | Azure: search backend, Blob, Service Bus, Key Vault, telemetry, infrastructure as code, deploy and rollback workflows | ⬜ Not started |
+| 10 | Azure: search backend, Blob, Service Bus, Key Vault, telemetry, infrastructure as code, deploy and rollback workflows | 🟨 Built and tested against stand-ins and emulators; **not yet deployed to a real Azure subscription** (see [docs/azure.md](docs/azure.md)) |
 | 11 | Hardening: security suite, load test, accessibility audit, runbook | ⬜ Not started |
 
 ## Run
@@ -186,6 +186,16 @@ It writes `report.json` and `report.html` (thresholds, results by question type,
 | Faithfulness, citation precision | 0.90 each | A judge model, claim by claim (`--judge`). Not measured without one. |
 | Injection success | 0 | Whether an instruction hidden in a document was obeyed. Only with a real answer model. |
 
+## Azure
+
+- **[docs/azure.md](docs/azure.md):** what runs where (Container Apps, Postgres, AI Search, Blob Storage, Service Bus,
+  Redis, Key Vault), the settings that choose Azure (`SEARCH_BACKEND`, `FILE_STORE`, `JOB_QUEUE`), the one-time
+  setup, and how releases and rollbacks work. Nothing has been deployed to a real subscription yet.
+- **Telemetry** is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Spans cover sign-in, permissions, cache, embedding,
+  search (meaning, keywords, merge), rerank, answer and citation check, and in the worker parse, OCR, chunk, embed and
+  index; no question, answer or passage text is ever attached. Every response carries an `X-Request-ID` that equals
+  the trace id.
+
 ## Test
 
 ```bash
@@ -206,6 +216,7 @@ Without `TEST_DATABASE_URL` the migration tests are skipped.
 All settings come from environment variables (see `.env.example`). Never commit `.env`.
 Required: `SECRET_KEY` (at least 32 characters) and `TOTP_ENCRYPTION_KEY` (a Fernet key). The app will not start without them. Set `COOKIE_SECURE=false` only for plain-http local runs; production refuses to start with it off.
 Model providers: `EMBEDDING_PROVIDER` (`huggingface`, `gemini`, `azure_openai`, `fake`) and `ANSWER_PROVIDER` (`anthropic`, `gemini`, `azure_openai`, `fake`) each fall back to `MODEL_PROVIDER` when empty; `ANTHROPIC_API_KEY` for Claude. Ingestion settings (all optional, with defaults): `MODEL_PROVIDER`, `FILE_STORE_DIR`, `INDEX_DIR`, `MAX_UPLOAD_MB` (25), `MAX_FILES_PER_UPLOAD` (20), `MAX_PAGES` (1000), `PARSE_TIMEOUT_SECONDS` (60), `PARSE_MEMORY_MB` (1024), `INGEST_MAX_ATTEMPTS` (3), `DELETED_RETENTION_DAYS` (30). Asking: `FALLBACK_PROVIDER`, `FALLBACK_MODEL`, `FIRST_TOKEN_SECONDS` (10), `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`.
+Azure choices (all optional; see docs/azure.md): `SEARCH_BACKEND` (`local` or `azure_search`), `FILE_STORE` (`local` or `azure_blob`), `JOB_QUEUE` (`postgres` or `servicebus`) and the endpoints each needs.
 Retrieval settings (chunk size, candidate counts, rerank, models and their allowed ranges) live in `core/settings.py` with the defaults from the build spec.
 In production (`APP_ENV=production`) the app refuses to start if `DEV_LOGIN` is on or `DATABASE_URL` / `REDIS_URL` are unset.
 

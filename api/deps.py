@@ -15,6 +15,7 @@ from starlette.responses import Response
 from api.auth import load_session
 from api.permissions import has_role
 from api.security import csrf_token, same_secret
+from core import telemetry
 from db.models import User
 
 COOKIE = "retriv_session"
@@ -48,7 +49,8 @@ class Auth:
 def _authenticate(request: Request, db: DbSession, *, allow_password_change: bool) -> Auth:
     settings = request.app.state.settings
     raw = request.cookies.get(COOKIE)
-    loaded = load_session(db, settings, raw, now_utc(request)) if raw else None
+    with telemetry.span("auth"):
+        loaded = load_session(db, settings, raw, now_utc(request)) if raw else None
     if loaded is None:
         raise HTTPException(401, SIGN_IN_AGAIN if raw else "Sign in to continue.")
     session, user = loaded

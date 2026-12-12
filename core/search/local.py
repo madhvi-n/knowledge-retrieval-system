@@ -15,6 +15,7 @@ import faiss
 import numpy as np
 from rank_bm25 import BM25Okapi
 
+from core import telemetry
 from core.search.base import Chunk, SearchBackend, SearchHit, Vector
 from core.search.fusion import reciprocal_rank_fusion
 
@@ -129,16 +130,19 @@ class LocalBackend(SearchBackend):
         rrf_k: int = 60,
     ) -> list[SearchHit]:
         rows = self._rows(allowed_collection_ids)
-        dense = self._dense(query_vector, rows, k_dense)
-        sparse = self._sparse(query_text, allowed_collection_ids, rows, k_sparse)
+        with telemetry.span("search.dense", candidates=len(rows)):
+            dense = self._dense(query_vector, rows, k_dense)
+        with telemetry.span("search.sparse"):
+            sparse = self._sparse(query_text, allowed_collection_ids, rows, k_sparse)
         dense_info = {self._chunks[i].id: (rank, s, i) for rank, (i, s) in enumerate(dense, 1)}
         sparse_info = {self._chunks[i].id: (rank, s, i) for rank, (i, s) in enumerate(sparse, 1)}
-        fused = reciprocal_rank_fusion(
-            [self._chunks[i].id for i, _ in dense],
-            [self._chunks[i].id for i, _ in sparse],
-            k=rrf_k,
-            top_n=k_fused,
-        )
+        with telemetry.span("search.fused"):
+            fused = reciprocal_rank_fusion(
+                [self._chunks[i].id for i, _ in dense],
+                [self._chunks[i].id for i, _ in sparse],
+                k=rrf_k,
+                top_n=k_fused,
+            )
         hits = []
         for fused_rank, (cid, rrf_score) in enumerate(fused, start=1):
             d, s = dense_info.get(cid), sparse_info.get(cid)

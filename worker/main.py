@@ -3,20 +3,19 @@
 import logging
 import signal
 import time
-from pathlib import Path
-from typing import cast
+from datetime import UTC, datetime
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
+from api.backends import build_file_store, build_queue, build_worker_backend
 from api.config import get_settings
 from api.settings_store import current, default_retrieval
-from core.files import LocalFileStore
+from core import telemetry
 from core.parsing.ocr import DocumentIntelligenceOcr, OcrEngine
 from core.providers import get_provider
-from core.search.local import LocalBackend
 from core.settings import RetrievalSettings
-from db.queue import PostgresJobQueue
+from db.models import IngestionJob
 from worker.ingest import Ingestor
 
 POLL_SECONDS = 2
@@ -35,35 +34,35 @@ def build_ingestor() -> Ingestor:
             return current(db, default_retrieval(settings.embedder_name, settings.answerer_name))[0]
 
     retrieval = load_retrieval()
-    index_dir = Path(settings.index_dir)
-    backend = (
-        LocalBackend.load(index_dir) if (index_dir / "chunks.json").exists() else LocalBackend(retrieval.embedding_dim)
-    )
+    backend, new_backend, save = build_worker_backend(settings, retrieval.embedding_dim)
     ocr: OcrEngine | None = None
     if settings.document_intelligence_endpoint and settings.document_intelligence_key:
         ocr = DocumentIntelligenceOcr(settings.document_intelligence_endpoint, settings.document_intelligence_key)
     ingestor = Ingestor(
         sessions=sessions,
-        queue=PostgresJobQueue(sessions),
-        store=LocalFileStore(settings.file_store_dir),
+        queue=build_queue(settings, sessions, lambda: datetime.now(UTC)),
+        store=build_file_store(settings),
         backend=backend,
         provider=get_provider(settings.embedder_name),
         retrieval=retrieval,
         config=settings,
         load_retrieval=load_retrieval,
         ocr=ocr,
-        persist=lambda: cast(LocalBackend, ingestor.backend).save(
-            index_dir
-        ),  # the backend is replaced if the vector size changes
+        persist=lambda: save(ingestor.backend),  # the backend is replaced if the vector size changes
+        new_backend=new_backend,
     )
     return ingestor
 
 
+def _queue_depth(ingestor: Ingestor) -> int:
+    with ingestor.sessions() as db:
+        return db.scalar(select(func.count(IngestionJob.id)).where(IngestionJob.state == "queued")) or 0
+
+
 def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO, format='{"time":"%(asctime)s","level":"%(levelname)s","message":"%(message)s"}'
-    )
+    telemetry.configure_logging()
     ingestor = build_ingestor()
+    telemetry.setup("retriv-worker", queue_depth=lambda: _queue_depth(ingestor))
     stopping = False
 
     def stop(*_: object) -> None:
@@ -83,7 +82,7 @@ def main() -> None:
             removed = ingestor.purge_deleted()
             if removed:
                 log.info("purged %d documents past the retention period", removed)
-        time.sleep(POLL_SECONDS)
+        ingestor.queue.wait(POLL_SECONDS)
     log.info("worker stopped")
 
 

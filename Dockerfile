@@ -2,7 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
-RUN pip install --no-cache-dir --retries 10 --timeout 60 --require-hashes -r requirements.txt
+RUN pip install --no-cache-dir --retries 10 --timeout 120 --require-hashes -r requirements.txt
 # The local embedding model is baked into the image so nothing is downloaded at run time (Azure, or offline).
 # Build with --build-arg EMBED_MODEL=BAAI/bge-base-en-v1.5 to ship a different one.
 ARG EMBED_MODEL=BAAI/bge-small-en-v1.5

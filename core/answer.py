@@ -7,6 +7,7 @@ import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
+from core import telemetry
 from core.providers.base import ModelProvider
 from core.search.base import SearchHit
 from core.settings import RetrievalSettings
@@ -180,7 +181,9 @@ def answer_stream(
         pieces.append(text)
         yield Delta(text)
 
-    clean, cited, invalid = check_citations("".join(pieces), len(passages))
+    with telemetry.span("citation_check", passages=len(passages)) as check_span:
+        clean, cited, invalid = check_citations("".join(pieces), len(passages))
+        check_span.set_attribute("invalid", len(invalid))
     if invalid:
         log.warning("citation_invalid count=%d", len(invalid))  # counts only, never text
     yield Done(

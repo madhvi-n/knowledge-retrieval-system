@@ -93,6 +93,7 @@ built yet.
   permission-leak and (with a judge model) faithfulness scores, a relevance-threshold sweep, an
   HTML report, side-by-side compare, and a CI gate. **Done**; the Quality page that shows the
   results is planned
-- Azure deployment: AI Search, Blob storage, Service Bus, Key Vault, telemetry, infrastructure
-  as code, deploy and rollback workflows. **Planned**
+- Azure: AI Search backend, Blob storage, Service Bus wake-ups and worker autoscaling, Key Vault
+  references, OpenTelemetry spans and metrics, Bicep infrastructure, deploy and rollback workflows.
+  **Built and tested against stand-ins; not yet deployed to a real subscription**
 - Final hardening pass. **Planned**

@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.settings_store import answer_model_for
+from core import telemetry
 from core.answer import Delta, Done, Turn, answer_stream, build_system_prompt, build_user_prompt
 from core.chunking import count_tokens
 from core.evidence import supporting_sentence
@@ -208,7 +209,9 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
 
     with state.sessionmaker() as db:
         if key and run.allowed:
-            cached = state.cache.get(key)
+            with telemetry.span("cache") as cache_span:
+                cached = state.cache.get(key)
+                cache_span.set_attribute("cache.hit", cached is not None)
             pairs = {(s["document_id"], s["version_id"]) for s in cached["sources"]} if cached else set()
             if cached and pairs <= _current(db, pairs):
                 yield ev("sources", passages=cached["sources"])
@@ -221,6 +224,7 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
                     model=cached["model"], provider=cached["provider"], cached=True, abstained=False,
                     latency_ms=elapsed(), ttft_ms=elapsed(), now=state.clock(),
                 )  # fmt: skip
+                telemetry.count("answers", provider=cached["provider"], cached=True)
                 yield ev(
                     "done", message_id=message_id, cited=cached["cited"],
                     model=cached["model"], provider=cached["provider"], latency_ms=elapsed(), ttft_ms=elapsed(),
@@ -234,29 +238,35 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
         if run.allowed:
             yield ev("stage", stage="searching_meaning")
             try:
-                vector = state.models.embedder().embed(
-                    [run.question], model=retrieval.embedding_model, dim=retrieval.embedding_dim
-                )[0]
+                with telemetry.span("embed", model=retrieval.embedding_model, dim=retrieval.embedding_dim):
+                    vector = state.models.embedder().embed(
+                        [run.question], model=retrieval.embedding_model, dim=retrieval.embedding_dim
+                    )[0]
             except Exception as e:  # noqa: BLE001
                 log.error("embed_failed error=%s", type(e).__name__)
+                telemetry.count("errors", code="search_unavailable")
                 yield ev("error", code="search_unavailable", message=SEARCH_DOWN)
                 return
             embedder_name = getattr(state.models.embedder(), "name", state.settings.embedder_name)
             embed_tokens = count_tokens(run.question)  # estimated: providers do not report tokens
             if getattr(backend, "dim", retrieval.embedding_dim) != retrieval.embedding_dim:
+                telemetry.count("errors", code="index_rebuilding")
                 yield ev("error", code="index_rebuilding", message=REBUILDING)
                 return
             yield ev("stage", stage="searching_keywords")
-            with state.index.lock:
+            with telemetry.span("search", collections=len(run.allowed)) as search_span, state.index.lock:
                 hits = backend.hybrid(
                     run.question, vector, list(run.allowed), retrieval.top_k_dense, retrieval.top_k_sparse,
                     retrieval.top_k_fused, retrieval.rrf_k,
                 )  # fmt: skip
+                search_span.set_attribute("hits", len(hits))
             yield ev("stage", stage="merging")
-            passages = select_passages(
-                current_hits(db, hits), vector, rerank=do_rerank,
-                threshold=retrieval.relevance_threshold, top_k=retrieval.top_k_final,
-            )  # fmt: skip
+            with telemetry.span("rerank", rerank=do_rerank, candidates=len(hits)) as rerank_span:
+                passages = select_passages(
+                    current_hits(db, hits), vector, rerank=do_rerank,
+                    threshold=retrieval.relevance_threshold, top_k=retrieval.top_k_final,
+                )  # fmt: skip
+                rerank_span.set_attribute("kept", len(passages))
         sources = [source_dict(h.final_rank or n, h) for n, h in enumerate(passages, start=1)]
         yield ev("sources", passages=sources)
 
@@ -265,6 +275,7 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
         summary = _memory_summary(retrieval, db, run, provider) if passages else None
         text, notified, ttft = "", False, None
         result = None
+        generating = telemetry.start("generate", model=retrieval.answer_model, passages=len(passages))
         try:
             for item in answer_stream(
                 provider, retrieval, question=run.question, passages=passages, history=run.history,
@@ -284,9 +295,16 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
                     result = item.result
         except Exception as e:  # noqa: BLE001
             log.error("answer_failed error=%s", type(e).__name__)
+            generating.end(error=type(e).__name__)
+            telemetry.count("errors", code="answer_unavailable")
             yield ev("error", code="answer_unavailable", message=ANSWER_DOWN)
             return
         assert result is not None
+        generating.set(
+            provider=result.provider, model=result.model, abstained=result.abstained,
+            fallback=provider.fallback_used, cited=len(result.cited), invalid_citations=len(result.invalid_citations),
+        )  # fmt: skip
+        generating.end()
         text = result.text
         for s in sources:
             if s["n"] in result.cited:
@@ -303,13 +321,13 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
             prompt_text = build_user_prompt(
                 run.question, passages, run.history, window=retrieval.memory_window, summary=summary
             )
-            db.add(
-                _usage(
-                    state, run, kind="answer", provider=result.provider, model=result.model,
-                    tokens_in=count_tokens(build_system_prompt(prompt)) + count_tokens(prompt_text),
-                    tokens_out=count_tokens(text),
-                )
+            answer_usage = _usage(
+                state, run, kind="answer", provider=result.provider, model=result.model,
+                tokens_in=count_tokens(build_system_prompt(prompt)) + count_tokens(prompt_text),
+                tokens_out=count_tokens(text),
             )  # fmt: skip
+            db.add(answer_usage)
+            telemetry.count("cost", answer_usage.cost_usd, provider=result.provider, model=result.model)
         message_id = _save_answer(
             db, run, text=text, sources=sources, cited=result.cited, model=result.model, provider=result.provider,
             cached=False, abstained=result.abstained, latency_ms=elapsed(), ttft_ms=ttft, now=state.clock(),
@@ -326,6 +344,16 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
                 },
                 ttl,
             )
+        telemetry.count("answers", provider=result.provider, cached=False, abstained=result.abstained)
+        telemetry.record("answer_time", elapsed(), provider=result.provider)
+        if ttft is not None:
+            telemetry.record("ttft", ttft, provider=result.provider)
+        if result.abstained:
+            telemetry.count("abstentions")
+        if provider.fallback_used:
+            telemetry.count("fallbacks", provider=result.provider)
+        if result.invalid_citations:
+            telemetry.count("citation_invalid", len(result.invalid_citations))
         yield ev(
             "done", message_id=message_id, cited=result.cited,
             model=result.model, provider=result.provider, latency_ms=elapsed(), ttft_ms=ttft,

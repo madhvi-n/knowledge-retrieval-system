@@ -18,6 +18,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from api.config import Settings
+from core import telemetry
 from core.chunking import chunk_pages
 from core.files import FileNotInStore, FileStore
 from core.parsing.errors import ParseError
@@ -66,6 +67,7 @@ class Ingestor:
         load_retrieval: Callable[[], RetrievalSettings] | None = None,
         ocr: OcrEngine | None = None,
         persist: Callable[[], None] = lambda: None,
+        new_backend: Callable[[int], SearchBackend] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ):
@@ -73,6 +75,7 @@ class Ingestor:
         self.backend, self.provider, self.retrieval, self.config = backend, provider, retrieval, config
         self.ocr, self.persist, self.sleep, self.clock = ocr, persist, sleep, clock
         self.load_retrieval = load_retrieval
+        self.new_backend = new_backend  # builds an empty backend for a new vector size
 
     # ------------------------------------------------------------------ loop
 
@@ -121,7 +124,9 @@ class Ingestor:
         pages, page_count, skipped = self._read(job, data, mime)
 
         progress(job.id, "splitting", 40)
-        pieces = chunk_pages(pages, size=self.retrieval.chunk_size, overlap=self.retrieval.chunk_overlap)
+        with telemetry.span("chunk", pages=len(pages)) as chunk_span:
+            pieces = chunk_pages(pages, size=self.retrieval.chunk_size, overlap=self.retrieval.chunk_overlap)
+            chunk_span.set_attribute("passages", len(pieces))
         if not pieces:
             raise IngestError(NO_TEXT)
 
@@ -130,7 +135,8 @@ class Ingestor:
         chunks: list[IndexChunk] = []
         for start in range(0, len(pieces), EMBED_BATCH):
             batch = pieces[start : start + EMBED_BATCH]
-            vectors = self._embed([p.text for p in batch])
+            with telemetry.span("embed", model=self.retrieval.embedding_model, passages=len(batch)):
+                vectors = self._embed([p.text for p in batch])
             made = [
                 IndexChunk(
                     id=chunk_id(version_id, p.ordinal),
@@ -146,7 +152,8 @@ class Ingestor:
                 )
                 for p in batch
             ]
-            self.backend.add(made, vectors)
+            with telemetry.span("index", passages=len(made)):
+                self.backend.add(made, vectors)
             chunks.extend(made)
             progress(job.id, "embedding", 45 + 50 * len(chunks) // len(pieces))
 
@@ -166,7 +173,8 @@ class Ingestor:
         """
         dim = getattr(self.backend, "dim", None)
         if dim is not None and dim != self.retrieval.embedding_dim:
-            self.backend = type(self.backend)(self.retrieval.embedding_dim)  # type: ignore[call-arg]
+            make = self.new_backend or type(self.backend)
+            self.backend = make(self.retrieval.embedding_dim)  # type: ignore[call-arg]
             self.persist()
 
     def _read(self, job: ClaimedJob, data: bytes, mime: str) -> tuple[list[tuple[int | None, str]], int | None, int]:
@@ -176,13 +184,14 @@ class Ingestor:
         with tempfile.TemporaryDirectory(prefix="retriv-parse-") as tmp:
             path = Path(tmp) / "upload"
             path.write_bytes(data)
-            parsed = parse_in_sandbox(
-                path,
-                kind,
-                max_pages=self.config.max_pages,
-                timeout_seconds=self.config.parse_timeout_seconds,
-                memory_mb=self.config.parse_memory_mb,
-            )
+            with telemetry.span("parse", kind=kind, size_bytes=len(data)):
+                parsed = parse_in_sandbox(
+                    path,
+                    kind,
+                    max_pages=self.config.max_pages,
+                    timeout_seconds=self.config.parse_timeout_seconds,
+                    memory_mb=self.config.parse_memory_mb,
+                )
         pages = dict(parsed.pages)
         skipped = 0
         if parsed.blank_pages:
@@ -193,7 +202,8 @@ class Ingestor:
             else:
                 self.queue.progress(job.id, "ocr", 15)
                 try:
-                    recognised = self.ocr.read_pages(data, parsed.blank_pages)
+                    with telemetry.span("ocr", pages=len(parsed.blank_pages)):
+                        recognised = self.ocr.read_pages(data, parsed.blank_pages)
                 except OcrError:
                     raise IngestError(OCR_DOWN, retry=True) from None
                 for number, text in recognised.items():
@@ -280,6 +290,8 @@ class Ingestor:
                 self.backend.delete_version(str(version.id))  # never leave half a version searchable
                 self.persist()
             retrying = retry and job.attempts < self.config.ingest_max_attempts
+            if not retrying:
+                telemetry.count("ingestion_failures")
             if document is not None:
                 if retrying:
                     document.status = "queued"

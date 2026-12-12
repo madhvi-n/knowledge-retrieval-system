@@ -10,6 +10,7 @@ from sqlalchemy import delete, select
 from api import permissions
 from api.deps import Db, Reader
 from api.streaming import AskRun, ask_events
+from core import telemetry
 from core.answer import Turn
 from db.models import Collection, Conversation, Message
 
@@ -29,7 +30,9 @@ def ask(body: AskIn, auth: Reader, db: Db, request: Request) -> StreamingRespons
     question = body.question.strip()
     if not question:
         raise HTTPException(422, "Type a question first.")
-    readable = permissions.readable_collections(db, auth.user)
+    with telemetry.span("permissions") as permission_span:
+        readable = permissions.readable_collections(db, auth.user)
+        permission_span.set_attribute("readable_collections", len(readable))
     chosen = set(body.collection_ids) if body.collection_ids is not None else readable
     if not chosen <= readable:
         raise permissions.NotVisible  # a collection you cannot read looks like one that does not exist

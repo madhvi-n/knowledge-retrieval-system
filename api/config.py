@@ -54,6 +54,20 @@ class Settings(BaseSettings):
     first_token_seconds: float = 10.0  # wait this long for a first word before using the secondary
     azure_openai_endpoint: str = ""
     azure_openai_key: str = ""
+    # Azure (milestone 10). Locally everything stays "local"/"postgres"; production sets these in the environment.
+    search_backend: str = "local"  # local (FAISS + BM25 files) or azure_search
+    azure_search_endpoint: str = ""
+    azure_search_index: str = "retriv-chunks"  # the embedding size is added to the name
+    azure_search_key: str = ""  # development only; production signs in with a managed identity
+    file_store: str = "local"  # local (a folder) or azure_blob
+    azure_storage_account_url: str = ""
+    azure_storage_connection_string: str = ""  # for the Azurite emulator
+    azure_storage_container: str = "retriv-files"
+    job_queue: str = "postgres"  # postgres, or servicebus to wake and scale the worker
+    servicebus_namespace: str = ""  # <name>.servicebus.windows.net
+    servicebus_connection_string: str = ""  # for an emulator
+    servicebus_queue: str = "ingest"
+    app_version: str = "dev"
     # Assumptions behind the re-index estimate shown before an admin saves a settings change.
     embedding_usd_per_million_tokens: float = 0.15
     reindex_tokens_per_minute: int = 100_000
@@ -100,6 +114,20 @@ class Settings(BaseSettings):
             raise RuntimeError("SECRET_KEY is required and must be at least 32 characters")
         if self.fallback_provider and not self.fallback_model:
             raise RuntimeError("FALLBACK_MODEL is required when FALLBACK_PROVIDER is set")
+        if self.search_backend not in ("local", "azure_search"):
+            raise RuntimeError("SEARCH_BACKEND must be local or azure_search")
+        if self.search_backend == "azure_search" and not self.azure_search_endpoint:
+            raise RuntimeError("AZURE_SEARCH_ENDPOINT is required when SEARCH_BACKEND is azure_search")
+        if self.file_store not in ("local", "azure_blob"):
+            raise RuntimeError("FILE_STORE must be local or azure_blob")
+        if self.file_store == "azure_blob" and not (
+            self.azure_storage_account_url or self.azure_storage_connection_string
+        ):
+            raise RuntimeError("AZURE_STORAGE_ACCOUNT_URL is required when FILE_STORE is azure_blob")
+        if self.job_queue not in ("postgres", "servicebus"):
+            raise RuntimeError("JOB_QUEUE must be postgres or servicebus")
+        if self.job_queue == "servicebus" and not (self.servicebus_namespace or self.servicebus_connection_string):
+            raise RuntimeError("SERVICEBUS_NAMESPACE is required when JOB_QUEUE is servicebus")
         if not self.totp_encryption_key:
             raise RuntimeError("TOTP_ENCRYPTION_KEY is required")
         try:

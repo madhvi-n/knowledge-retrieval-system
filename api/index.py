@@ -3,7 +3,9 @@
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
+from typing import Any
 
 from core.search.base import SearchBackend
 from core.search.local import LocalBackend
@@ -16,8 +18,9 @@ class IndexView(ABC):
 
     @property
     @abstractmethod
-    def lock(self) -> threading.Lock:
-        """Held while searching: the local backend builds caches lazily and is not thread-safe."""
+    def lock(self) -> AbstractContextManager[Any]:
+        """Held while searching: the local backend builds caches lazily and is not thread-safe.
+        A hosted index does its own locking, so its view hands out a lock that never waits."""
 
 
 class StaticIndex(IndexView):

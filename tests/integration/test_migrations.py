@@ -50,3 +50,45 @@ def test_audit_log_is_insert_only(engine, database_url: str) -> None:
         c.execute(text("UPDATE audit_log SET action = 'x'"))
     with pytest.raises(DBAPIError, match="insert-only"), engine.begin() as c:
         c.execute(text("DELETE FROM audit_log"))
+
+
+def test_two_replicas_migrating_at_once_take_turns(engine, database_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both start on an empty database at the same moment; neither fails and the schema ends up complete."""
+    import threading
+
+    from db import migrate
+
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    from api.config import get_settings
+
+    get_settings.cache_clear()
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            migrate.upgrade(database_url)
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=run) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=120)
+    get_settings.cache_clear()
+    assert errors == []
+    assert set(Base.metadata.tables) <= set(inspect(engine).get_table_names())
+    with engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM alembic_version")).scalar() == 1
+
+
+def test_the_migration_command_reports_failure_without_the_connection_string(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret_url = "postgresql+psycopg://user:hunter2@127.0.0.1:1/nope"
+    result = subprocess.run(
+        [sys.executable, "-m", "db.migrate"],
+        env={**os.environ, "DATABASE_URL": secret_url},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1 and "migration_failed" in result.stderr
+    assert "hunter2" not in result.stdout + result.stderr

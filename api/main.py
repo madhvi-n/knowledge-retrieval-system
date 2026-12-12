@@ -1,15 +1,18 @@
 from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from starlette.types import ASGIApp, Receive, Scope, Send
 
+from api.backends import build_file_store, build_index, build_queue
 from api.cache import AnswerCache, MemoryCache, RedisCache
 from api.config import Settings, get_settings
 from api.deps import OriginCheckMiddleware
-from api.index import IndexView, LocalFileIndex
+from api.index import IndexView
 from api.models import ModelHub
 from api.permissions import NotVisible
 from api.ratelimit import MemoryRateLimiter, RateLimiter, RedisRateLimiter
@@ -17,9 +20,41 @@ from api.routes import admin, ask, auth, collections, conversations, documents, 
 from api.routes import settings as settings_routes
 from api.security import SecretBox, hash_password, make_hasher
 from api.settings_store import SettingsStore, default_retrieval
-from core.files import FileStore, LocalFileStore
+from core import telemetry
+from core.files import FileStore
 from core.settings import RetrievalSettings
-from db.queue import JobQueue, PostgresJobQueue
+from db.queue import JobQueue
+
+
+class RequestContextMiddleware:
+    """A root span and a request id (the trace id when tracing is on) for every request.
+
+    Pure ASGI, not BaseHTTPMiddleware, so streamed answers are not buffered. The span carries the method and
+    status only: never the path's ids, the query string, or any text."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        with telemetry.span("http.request", method=scope["method"]) as span:
+            rid = telemetry.new_request_id()
+            token = telemetry.request_id.set(rid)
+
+            async def send_with_id(message: Any) -> None:
+                if message["type"] == "http.response.start":
+                    message.setdefault("headers", []).append((b"x-request-id", rid.encode()))
+                    span.set_attribute("http.status_code", message["status"])
+                    if message["status"] >= 500:
+                        telemetry.count("errors", code=f"http_{message['status']}")
+                await send(message)
+
+            try:
+                await self.app(scope, receive, send_with_id)
+            finally:
+                telemetry.request_id.reset(token)
 
 
 def _default_limiter(settings: Settings) -> RateLimiter:
@@ -52,6 +87,9 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     settings.check_startup()
+    if settings.app_env != "test":
+        telemetry.configure_logging()
+        telemetry.setup("retriv-api")
     app = FastAPI(
         title="Retriv",
         docs_url=None if settings.is_production else "/api/docs",
@@ -66,21 +104,22 @@ def create_app(
     app.state.box = SecretBox(settings.totp_encryption_key)
     app.state.limiter = limiter or _default_limiter(settings)
     app.state.clock = clock or (lambda: datetime.now(UTC))
-    app.state.file_store = file_store or LocalFileStore(settings.file_store_dir)
+    app.state.file_store = file_store or build_file_store(settings)
     # Admin-changed settings live in the database; `retrieval` pins them for tests.
     app.state.settings_store = SettingsStore(
         app.state.sessionmaker,
         fixed=retrieval,
         defaults=default_retrieval(settings.embedder_name, settings.answerer_name),
     )
-    app.state.index = index or LocalFileIndex(
-        settings.index_dir, lambda: app.state.settings_store.retrieval.embedding_dim
+    app.state.index = index or build_index(
+        settings, lambda: app.state.settings_store.retrieval.embedding_dim, app.state.sessionmaker
     )
     app.state.models = models or ModelHub(settings)
     app.state.cache = cache or _default_cache(settings)
-    app.state.queue = queue or PostgresJobQueue(app.state.sessionmaker, app.state.clock)
+    app.state.queue = queue or build_queue(settings, app.state.sessionmaker, app.state.clock)
 
     app.add_middleware(OriginCheckMiddleware)
+    app.add_middleware(RequestContextMiddleware)
 
     @app.exception_handler(NotVisible)
     async def _not_visible(_: Request, __: NotVisible) -> JSONResponse:
