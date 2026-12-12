@@ -246,3 +246,173 @@ export async function mockAccount(page: Page, opts: { totpEnabled?: boolean } = 
   });
   return calls;
 }
+
+// ---------------------------------------------------------------------- admin
+
+export interface AdminCalls {
+  patches: { id: string; body: Record<string, unknown> }[];
+  invites: Record<string, unknown>[];
+  resets: string[];
+  teams: { method: string; id?: string; body?: Record<string, unknown> }[];
+  collections: Record<string, unknown>[];
+  access: { id: string; body: Record<string, unknown> }[];
+  audit: string[]; // the query string of each audit request
+  quality: string[];
+  usage: string[];
+}
+
+export interface AdminOptions {
+  empty?: boolean; // no data: empty states
+  fail?: boolean; // the three report endpoints answer with an error
+}
+
+const day = (back: number) => new Date(Date.now() - back * 86400000).toISOString().slice(0, 10);
+const ago = (hours: number) => new Date(Date.now() - hours * 3600000).toISOString();
+
+/** Pretend admin endpoints: people, teams, collections and access, and the quality, usage and audit reports. */
+export async function mockAdmin(page: Page, opts: AdminOptions = {}): Promise<AdminCalls> {
+  const calls: AdminCalls = { patches: [], invites: [], resets: [], teams: [], collections: [], access: [], audit: [], quality: [], usage: [] };
+  const users = opts.empty
+    ? [{ id: "u1", email: "ada@example.com", name: "Ada Admin", role: "admin", totp_enabled: true, must_change_password: false, disabled: false, last_login_at: ago(1), team_ids: [] }]
+    : [
+        { id: "u1", email: "ada@example.com", name: "Ada Admin", role: "admin", totp_enabled: true, must_change_password: false, disabled: false, last_login_at: ago(1), team_ids: ["t1"] },
+        { id: "u2", email: "alex.editor.with.a.rather.long.address@example.com", name: "Alex Editor", role: "editor", totp_enabled: false, must_change_password: false, disabled: false, last_login_at: ago(50), team_ids: ["t1"] },
+        { id: "u3", email: "sam@example.com", name: "Sam Reader", role: "reader", totp_enabled: false, must_change_password: true, disabled: false, last_login_at: null, team_ids: [] },
+        { id: "u4", email: "old@example.com", name: "Old Timer", role: "reader", totp_enabled: false, must_change_password: false, disabled: true, last_login_at: ago(900), team_ids: [] },
+      ];
+  let teams: { id: string; name: string; member_ids: string[] }[] = opts.empty ? [] : [{ id: "t1", name: "Finance", member_ids: ["u1", "u2"] }];
+  const cols = opts.empty
+    ? []
+    : [{ id: "col-1", name: "Handbook", description: "Policies every employee should know.", can_edit: true }, { id: "col-2", name: "Finance", description: null, can_edit: true }];
+  const access: Record<string, unknown> = { "col-1": { read: { user_ids: ["u3"], team_ids: [] }, edit: { user_ids: [], team_ids: ["t1"] } } };
+
+  await page.route(/\/api\/admin\/users(\/.*)?$/, async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/admin/users", "");
+    const method = route.request().method();
+    const b = body(route);
+    if (path === "" && method === "GET") return json(route, users);
+    if (path === "" && method === "POST") {
+      calls.invites.push(b);
+      if (b.email === "ada@example.com") return json(route, { detail: "A user with that email already exists." }, 409);
+      const user = { id: `u${users.length + 1}`, email: b.email, name: b.name, role: b.role, totp_enabled: false, must_change_password: true, disabled: false, last_login_at: null, team_ids: [] };
+      users.push(user);
+      return json(route, { user, setup_link: "/set-password?token=invite-token-123" }, 201);
+    }
+    const id = path.split("/")[1];
+    if (path.endsWith("/reset-password")) {
+      calls.resets.push(id);
+      return json(route, { setup_link: "/set-password?token=reset-token-456" });
+    }
+    if (method === "PATCH") {
+      calls.patches.push({ id, body: b });
+      const u = users.find((x) => x.id === id)!;
+      if (u.role === "admin" && b.role && b.role !== "admin") return json(route, { detail: "There must always be at least one active admin." }, 409);
+      Object.assign(u, b);
+      return json(route, u);
+    }
+    return json(route, { detail: "Not found." }, 404);
+  });
+
+  await page.route(/\/api\/admin\/teams(\/.*)?$/, async (route) => {
+    const id = new URL(route.request().url()).pathname.split("/")[4];
+    const method = route.request().method();
+    const b = body(route);
+    if (method === "GET") return json(route, teams);
+    calls.teams.push({ method, id, body: b });
+    if (method === "POST") {
+      if (b.name === "Finance") return json(route, { detail: "A team with that name already exists." }, 409);
+      const t = { id: `t${teams.length + 5}`, name: b.name, member_ids: b.member_ids ?? [] };
+      teams.push(t);
+      return json(route, t, 201);
+    }
+    if (method === "PATCH") {
+      const t = teams.find((x) => x.id === id)!;
+      Object.assign(t, b);
+      return json(route, t);
+    }
+    teams = teams.filter((t) => t.id !== id);
+    return route.fulfill({ status: 204 });
+  });
+
+  await page.route(/\/api\/collections(\/[^/]+\/access)?$/, async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/collections", "");
+    const method = route.request().method();
+    const b = body(route);
+    if (path === "" && method === "GET") return json(route, cols);
+    if (path === "" && method === "POST") {
+      calls.collections.push(b);
+      const c = { id: `col-${cols.length + 1}`, name: b.name, description: b.description, can_edit: true };
+      cols.push(c);
+      return json(route, c, 201);
+    }
+    const id = path.split("/")[1];
+    if (method === "PUT") {
+      calls.access.push({ id, body: b });
+      access[id] = b;
+      return json(route, b);
+    }
+    return json(route, access[id] ?? { read: { user_ids: [], team_ids: [] }, edit: { user_ids: [], team_ids: [] } });
+  });
+
+  await page.route(/\/api\/admin\/quality/, async (route) => {
+    const days = Number(new URL(route.request().url()).searchParams.get("days"));
+    calls.quality.push(String(days));
+    if (opts.fail) return json(route, { detail: "The quality report isn't available right now." }, 500);
+    if (opts.empty) return json(route, { feedback: { up: 0, down: 0, up_share: null, by_day: [] }, thumbs_down: [], abstained: [], eval: null });
+    const by_day = Array.from({ length: Math.min(days, 14) }, (_, i) => ({ date: day(Math.min(days, 14) - 1 - i), up: (i * 3) % 5, down: i % 4 === 0 ? 1 : 0 }));
+    const up = by_day.reduce((a, d) => a + d.up, 0);
+    const down = by_day.reduce((a, d) => a + d.down, 0);
+    return json(route, {
+      feedback: { up, down, up_share: up / (up + down), by_day },
+      thumbs_down: [
+        { message_id: "m1", when: ago(3), question: "How many days of annual leave do I get after five years of service with the company?", answer: "Employees receive twenty five days of annual leave each calendar year [1]. <b>Not</b> markdown.", reason: "wrong", comment: "It is thirty days after five years.", user: "Sam Reader", sources: [{ n: 1, document: "Employee handbook.pdf", page: 4, cited: true }, { n: 2, document: "Expenses.docx", page: null, cited: false }] },
+        { message_id: "m2", when: ago(30), question: "Can I expense a hotel?", answer: "Yes.", reason: null, comment: null, user: "Alex Editor", sources: [] },
+      ],
+      abstained: [{ question: "What is the parking policy?", count: 5, last_asked: ago(2) }, { question: "Who is the CEO?", count: 1, last_asked: ago(70) }],
+      eval: {
+        run_id: "r1", created_at: ago(20), name: "Nightly evaluation", passed: false, metrics: { faithfulness: 0.91, abstain_rate: 0.3, answer_relevance: null },
+        thresholds: [
+          { metric: "faithfulness", value: 0.91, limit: { min: 0.85 }, status: "pass" },
+          { metric: "abstain_rate", value: 0.3, limit: { max: 0.2 }, status: "fail" },
+          { metric: "answer_relevance", value: null, limit: { min: 0.8 }, status: "not measured" },
+        ],
+      },
+    });
+  });
+
+  await page.route(/\/api\/admin\/usage\/export\.csv/, (route) => route.fulfill({ status: 200, contentType: "text/csv", body: "date,questions\n" }));
+  await page.route(/\/api\/admin\/usage(\?.*)?$/, async (route) => {
+    const days = Number(new URL(route.request().url()).searchParams.get("days"));
+    calls.usage.push(String(days));
+    if (opts.fail) return json(route, { detail: "The usage report isn't available right now." }, 500);
+    if (opts.empty) return json(route, { days, since: day(days), totals: { questions: 0, input_tokens: 0, output_tokens: 0, cost_usd: 0 }, by_day: [], top_users: [], top_collections: [] });
+    const by_day = Array.from({ length: days }, (_, i) => ({ date: day(days - 1 - i), questions: (i * 7) % 11, input_tokens: 1000 * ((i * 7) % 11), output_tokens: 100 * ((i * 7) % 11), cost_usd: ((i * 7) % 11) * 0.0004 }));
+    const sum = (k: "questions" | "input_tokens" | "output_tokens" | "cost_usd") => by_day.reduce((a, d) => a + d[k], 0);
+    return json(route, {
+      days, since: day(days),
+      totals: { questions: sum("questions"), input_tokens: sum("input_tokens"), output_tokens: sum("output_tokens"), cost_usd: sum("cost_usd") },
+      by_day,
+      top_users: [{ user_id: "u1", name: "Ada Admin", email: "ada@example.com", questions: 40, cost_usd: 1.234 }, { user_id: "u2", name: "Alex Editor", email: "alex.editor.with.a.rather.long.address@example.com", questions: 12, cost_usd: 0.004 }],
+      top_collections: [{ collection_id: "col-1", name: "Handbook", questions: 44, cost_usd: 1.2 }, { collection_id: "col-2", name: "Finance", questions: 8, cost_usd: 0.038 }],
+    });
+  });
+
+  const actions = ["access_changed", "login", "user_invited"];
+  const entries = Array.from({ length: 60 }, (_, i) => ({
+    id: `a${i}`, when: ago(i + 1), user: i % 7 === 6 ? null : { id: "u1", name: "Ada Admin", email: "ada@example.com" },
+    action: actions[i % 3], target_type: i % 3 === 1 ? null : "user", target_id: i % 3 === 1 ? null : `3f2c9a10-8b7d-4c1e-9a55-00000000${String(i).padStart(4, "0")}`,
+    details: i % 3 === 1 ? null : { role: "reader", note: "a rather long value that should wrap inside the details box and not widen the page", n: i }, ip: i % 3 === 1 ? "203.0.113.7" : null,
+  }));
+  await page.route(/\/api\/admin\/audit/, async (route) => {
+    const q = new URL(route.request().url()).searchParams;
+    calls.audit.push(q.toString());
+    if (opts.fail) return json(route, { detail: "The audit log isn't available right now." }, 500);
+    if (opts.empty) return json(route, { items: [], actions: [], next_before: null });
+    let rows = entries.filter((e) => (!q.get("action") || e.action === q.get("action")) && (!q.get("user_id") || e.user?.id === q.get("user_id")));
+    const start = q.get("before") ? Number(q.get("before")) : 0;
+    rows = rows.slice(start);
+    const items = rows.slice(0, 50);
+    return json(route, { items, actions, next_before: rows.length > 50 ? String(start + 50) : null });
+  });
+  return calls;
+}

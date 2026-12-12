@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 import { mockApi } from "./mock";
+import { mockAdmin } from "./mock-pages";
 
 const QUESTION = "How many days of annual leave do I get?";
 
@@ -362,14 +363,15 @@ test.describe("shell", () => {
     await expect(side.getByText("Sam Reader")).toBeVisible();
   });
 
-  test("admins also see the admin pages, and pages that are not built yet say so", async ({ page }) => {
+  test("admins also see the admin pages, and the menu opens them", async ({ page }) => {
     await mockApi(page, { role: "admin" });
+    await mockAdmin(page);
     await page.goto("/ask");
     await openMenu(page);
     for (const name of ["Users", "Collections", "Quality", "Usage", "Audit"]) await expect(page.getByRole("link", { name })).toBeVisible();
     await page.getByRole("link", { name: "Quality" }).click();
     await expect(page).toHaveTitle("Quality · Retriv");
-    await expect(page.getByText("This page isn't available yet.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Quality" })).toBeVisible();
   });
 
   test("the server being down shows in the status block", async ({ page }) => {

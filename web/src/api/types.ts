@@ -237,3 +237,112 @@ export interface SessionInfo {
   user_agent: string | null;
   current: boolean;
 }
+
+// ---- admin: users, teams, collections ----
+
+export interface AdminUser extends User {
+  disabled: boolean;
+  last_login_at: string | null;
+  team_ids: string[];
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  member_ids: string[];
+}
+
+export interface CollectionRow {
+  id: string;
+  name: string;
+  description: string | null;
+  can_edit: boolean;
+}
+
+export interface Grantees {
+  user_ids: string[];
+  team_ids: string[];
+}
+
+export interface Access {
+  read: Grantees;
+  edit: Grantees;
+}
+
+/** The one-time link the server returns when it invites a user or resets a password. */
+export interface SetupLink {
+  setup_link: string;
+}
+
+// ---- admin: usage, quality, audit ----
+
+export interface UsageDay {
+  date: string;
+  questions: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+}
+
+export interface Usage {
+  days: number;
+  since: string;
+  totals: { questions: number; input_tokens: number; output_tokens: number; cost_usd: number };
+  by_day: UsageDay[];
+  top_users: { user_id: string; name: string; email: string; questions: number; cost_usd: number }[];
+  top_collections: { collection_id: string; name: string; questions: number; cost_usd: number }[];
+}
+
+export interface QualitySource {
+  n: number;
+  document: string;
+  page: number | null;
+  cited: boolean;
+}
+
+export interface ThresholdRow {
+  metric: string;
+  value: number | null;
+  limit: { min: number } | { max: number };
+  status: "pass" | "fail" | "not measured";
+}
+
+export interface Quality {
+  feedback: { up: number; down: number; up_share: number | null; by_day: { date: string; up: number; down: number }[] };
+  thumbs_down: {
+    message_id: string;
+    when: string;
+    question: string;
+    answer: string;
+    reason: string | null;
+    comment: string | null;
+    user: string;
+    sources: QualitySource[];
+  }[];
+  abstained: { question: string; count: number; last_asked: string }[];
+  eval: null | {
+    run_id: string;
+    created_at: string;
+    name: string;
+    passed: boolean | null;
+    metrics: Record<string, number | null>;
+    thresholds: ThresholdRow[];
+  };
+}
+
+export interface AuditItem {
+  id: string;
+  when: string;
+  user: { id: string; name: string; email: string } | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  details: Record<string, unknown> | null;
+  ip: string | null;
+}
+
+export interface AuditPage {
+  items: AuditItem[];
+  actions: string[];
+  next_before: string | null;
+}

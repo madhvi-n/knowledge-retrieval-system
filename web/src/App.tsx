@@ -1,10 +1,9 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
 
 import { AuthProvider } from "./auth";
 import { Shell } from "./components/Shell";
 import { Login } from "./pages/Login";
-import { Placeholder } from "./pages/Placeholder";
 import { SetPassword } from "./pages/SetPassword";
 import { SetupLink } from "./pages/SetupLink";
 
@@ -16,7 +15,17 @@ const DocumentDetail = lazy(() => import("./pages/documents/DocumentDetail").the
 const Settings = lazy(() => import("./pages/settings/Settings").then((m) => ({ default: m.Settings })));
 const Account = lazy(() => import("./pages/Account").then((m) => ({ default: m.Account })));
 
-const LATER = ["users:Users", "collections:Collections", "quality:Quality", "usage:Usage", "audit:Audit"];
+const Users = lazy(() => import("./pages/admin/Users").then((m) => ({ default: m.Users })));
+const Collections = lazy(() => import("./pages/admin/Collections").then((m) => ({ default: m.Collections })));
+const Quality = lazy(() => import("./pages/admin/Quality").then((m) => ({ default: m.Quality })));
+const Usage = lazy(() => import("./pages/admin/Usage").then((m) => ({ default: m.Usage })));
+const Audit = lazy(() => import("./pages/admin/Audit").then((m) => ({ default: m.Audit })));
+
+/** /admin/users and friends are the same pages as /users. */
+function AdminRedirect() {
+  const { page } = useParams();
+  return <Navigate to={`/${page}`} replace />;
+}
 
 export function App() {
   return (
@@ -34,10 +43,12 @@ export function App() {
               <Route path="/documents/:id" element={<DocumentDetail />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/account" element={<Account />} />
-              {LATER.map((s) => {
-                const [path, title] = s.split(":");
-                return <Route key={path} path={`/${path}`} element={<Placeholder title={title} />} />;
-              })}
+              <Route path="/users" element={<Users />} />
+              <Route path="/collections" element={<Collections />} />
+              <Route path="/quality" element={<Quality />} />
+              <Route path="/usage" element={<Usage />} />
+              <Route path="/audit" element={<Audit />} />
+              <Route path="/admin/:page" element={<AdminRedirect />} />
               <Route path="*" element={<Navigate to="/ask" replace />} />
             </Route>
           </Routes>
