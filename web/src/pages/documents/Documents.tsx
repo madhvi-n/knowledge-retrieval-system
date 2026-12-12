@@ -269,7 +269,7 @@ export function Documents() {
                 const working = d.status === "queued" || d.status === "processing";
                 return (
                   <tr key={d.id}>
-                    <td className="namecell"><Icon {...ICON} aria-label={label} role="img" /> <Link to={`/documents/${d.id}`}>{d.name}</Link></td>
+                    <td className="namecell"><div className="nameline"><Icon {...ICON} aria-label={label} role="img" /> <Link to={`/documents/${d.id}`}>{d.name}</Link></div></td>
                     <td className="num">{d.pages ?? "–"}</td>
                     <td className="num">{d.chunks ?? "–"}</td>
                     <td className="statuscell">

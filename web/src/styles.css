@@ -323,8 +323,8 @@ progress { accent-color: var(--acc); height: 8px; vertical-align: middle; }
 .table th { color: var(--ink-2); font-weight: 500; font-size: 13px; background: var(--panel); white-space: nowrap; }
 .table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .thbtn { border: 0; background: transparent; padding: 0; display: inline-flex; align-items: center; gap: 4px; color: inherit; font: inherit; }
-.namecell { display: flex; align-items: flex-start; gap: 6px; }
-.namecell svg { margin-top: 3px; color: var(--ink-3); flex: none; }
+.nameline { display: flex; align-items: flex-start; gap: 6px; }
+.nameline svg { margin-top: 3px; color: var(--ink-3); flex: none; }
 .statuscell p { margin: 2px 0 0; font-size: 13px; }
 .statuscell .reason { color: var(--err); }
 .statuscell progress { display: block; width: 140px; margin-top: 4px; }
