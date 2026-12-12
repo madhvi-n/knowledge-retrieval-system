@@ -130,13 +130,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--email", required=True)
     parser.add_argument("--name", required=True)
     parser.add_argument("--collection", default="Handbook")
+    parser.add_argument(
+        "--password-stdin", action="store_true", help="read the password from standard input (for scripts)"
+    )
     parser.add_argument("files", nargs="*", type=Path, help="documents to add to the collection")
     args = parser.parse_args(argv)
     missing = [str(f) for f in args.files if not f.is_file()]
     if missing:
         print("Not found: " + ", ".join(missing), file=sys.stderr)
         return 1
-    password = getpass.getpass("Password (used only if the admin doesn't exist yet): ")
+    if args.password_stdin:
+        password = sys.stdin.readline().rstrip("\n")
+    else:
+        password = getpass.getpass("Password (used only if the admin doesn't exist yet): ")
     try:
         for line in run(
             get_settings(),
