@@ -13,3 +13,6 @@ data/
 
 web/test-results/
 web/playwright-report/
+
+# macOS
+.DS_Store
