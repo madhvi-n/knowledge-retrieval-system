@@ -17,24 +17,30 @@ export const ANSWER = "Employees receive **twenty five days** of annual leave ea
 
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
+/** Per-page state that other mock files change (for example the two-step setting). */
+export const flags = new WeakMap<Page, { totp: boolean }>();
+
 export interface Options {
   documents?: number;
   abstain?: boolean;
   askError?: boolean;
   signedIn?: boolean;
   role?: "reader" | "editor" | "admin";
+  editable?: string[]; // collections the user can edit
   conversations?: { id: string; title: string; updated_at: string }[];
 }
 
 export async function mockApi(page: Page, opts: Options = {}): Promise<Calls> {
+  const flag = { totp: false };
+  flags.set(page, flag);
   let signedIn = opts.signedIn ?? true;
   const calls: Calls = { asks: [], feedback: [], patches: [], deleted: [], expireSession: () => (signedIn = false) };
   let conversations = opts.conversations ?? [];
   const me = () => ({
-    user: { id: "u1", email: "sam@example.com", name: "Sam Reader", role: opts.role ?? "reader", totp_enabled: false, must_change_password: false },
+    user: { id: "u1", email: "sam@example.com", name: "Sam Reader", role: opts.role ?? "reader", totp_enabled: flag.totp, must_change_password: false },
     csrf_token: "csrf-1",
     readable_collections: [{ id: "col-1", name: "Handbook" }, { id: "col-2", name: "Finance" }],
-    editable_collection_ids: [],
+    editable_collection_ids: opts.editable ?? [],
   });
 
   await page.route("**/api/**", async (route) => {

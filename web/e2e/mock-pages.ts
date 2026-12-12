@@ -1,0 +1,248 @@
+import type { Page, Route } from "@playwright/test";
+
+import { flags } from "./mock";
+
+/** Pretend documents, settings and account endpoints. Register after mockApi: later routes win. */
+
+const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+const body = (route: Route) => (route.request().postData() ? JSON.parse(route.request().postData()!) : undefined);
+const NOW = () => new Date().toISOString();
+
+// ------------------------------------------------------------------ documents
+
+export interface FakeDoc {
+  id: string;
+  name: string;
+  status: "queued" | "processing" | "ready" | "failed";
+  error: string | null;
+  pages: number | null;
+  chunks: number | null;
+  mime_type: string;
+  size_bytes: number;
+  updated_by: string;
+  updated_at: string;
+  polls: number; // how many times the list was read since it started processing
+}
+
+export const PDF = "application/pdf";
+export const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+export interface DocCalls {
+  uploads: string[][];
+  replaced: string[];
+  reindexed: string[];
+  removed: string[];
+  restored: string[];
+}
+
+export function seedDocs(): FakeDoc[] {
+  return [
+    { id: "d1", name: "Employee handbook.pdf", status: "ready", error: null, pages: 12, chunks: 48, mime_type: PDF, size_bytes: 482000, updated_by: "Alex Editor", updated_at: NOW(), polls: 0 },
+    { id: "d2", name: "Expenses.docx", status: "ready", error: "1 page had no readable text and was left out.", pages: null, chunks: 9, mime_type: DOCX, size_bytes: 52000, updated_by: "Alex Editor", updated_at: new Date(Date.now() - 3 * 86400000).toISOString(), polls: 0 },
+    { id: "d3", name: "Scan.pdf", status: "failed", error: "This PDF looks like a scan, and text recognition isn't set up. Ask an admin to turn it on.", pages: null, chunks: null, mime_type: PDF, size_bytes: 9000000, updated_by: "Sam Reader", updated_at: new Date(Date.now() - 86400000).toISOString(), polls: 0 },
+  ];
+}
+
+export async function mockDocuments(page: Page, docs: FakeDoc[] = seedDocs()): Promise<DocCalls & { docs: FakeDoc[] }> {
+  const calls: DocCalls & { docs: FakeDoc[] } = { uploads: [], replaced: [], reindexed: [], removed: [], restored: [], docs };
+  const live = () => docs.filter((d) => !calls.removed.includes(d.id));
+  const advance = (d: FakeDoc) => {
+    if (d.status === "queued" || d.status === "processing") {
+      d.polls += 1;
+      if (d.polls === 1) d.status = "processing";
+      if (d.polls >= 3) Object.assign(d, { status: "ready", pages: 3, chunks: 7, error: null });
+    }
+  };
+  const stage = (d: FakeDoc) => (d.polls <= 1 ? { stage: "reading", progress: 10 } : { stage: "embedding", progress: 60 });
+
+  await page.route(/\/api\/collections\/[^/]+\/documents$/, async (route) => {
+    const method = route.request().method();
+    if (method === "GET") {
+      live().forEach(advance);
+      return json(route, live());
+    }
+    const names = [...(route.request().postDataBuffer()?.toString("latin1") ?? "").matchAll(/filename="([^"]+)"/g)].map((m) => m[1]);
+    calls.uploads.push(names);
+    const results = names.map((name) => {
+      if (name.endsWith(".exe")) return { name, status: "rejected", document_id: null, reason: "This type of file isn't supported. Supported files: PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), HTML, Markdown and plain text." };
+      if (docs.some((d) => d.name === name)) return { name, status: "skipped", document_id: "d1", reason: `This file is already in the collection as “${name}”.` };
+      docs.push({ id: `n${docs.length}`, name, status: "queued", error: null, pages: null, chunks: null, mime_type: PDF, size_bytes: 1000, updated_by: "Alex Editor", updated_at: NOW(), polls: 0 });
+      return { name, status: "queued", document_id: `n${docs.length}`, reason: null };
+    });
+    return json(route, results);
+  });
+  await page.route(/\/api\/jobs\?/, (route) => json(route, live().filter((d) => d.status === "processing" || d.status === "queued").map((d) => ({ id: `j-${d.id}`, document_id: d.id, document_name: d.name, state: d.status === "queued" ? "queued" : "processing", attempts: 1, error: null, ...(d.status === "queued" ? { stage: null, progress: 0 } : stage(d)) }))));
+  await page.route(/\/api\/documents\/[^/]+\/reindex$/, (route) => {
+    const id = route.request().url().split("/").slice(-2)[0];
+    calls.reindexed.push(id);
+    const d = docs.find((x) => x.id === id);
+    if (d) Object.assign(d, { status: "queued", error: null, polls: 0 });
+    return json(route, { name: d?.name, status: "queued", document_id: id, reason: null });
+  });
+  await page.route(/\/api\/documents\/[^/]+\/versions\/[^/]+\/restore$/, (route) => {
+    calls.restored.push(route.request().url().split("/").slice(-2)[0]);
+    return json(route, { name: "Employee handbook.pdf", status: "queued", document_id: "d1", reason: null });
+  });
+  await page.route(/\/api\/documents\/[^/?]+$/, async (route) => {
+    const id = route.request().url().split("/").pop()!;
+    const method = route.request().method();
+    if (method === "DELETE") {
+      calls.removed.push(id);
+      return route.fulfill({ status: 204 });
+    }
+    if (method === "PUT") {
+      calls.replaced.push(id);
+      return json(route, { name: docs.find((d) => d.id === id)?.name, status: "queued", document_id: id, reason: null });
+    }
+    const d = docs.find((x) => x.id === id);
+    if (!d) return json(route, { detail: "Not found." }, 404);
+    return json(route, detailOf(d));
+  });
+  return calls;
+}
+
+export function detailOf(d: FakeDoc) {
+  const text = (n: number) => `Passage ${n} of the handbook explains the leave policy in plain words, and it has enough text to read.`;
+  const passages = [
+    { id: "p1", ordinal: 0, page: 1, heading_path: "Leave", token_count: 30, text: "Employees receive twenty five days of annual leave each calendar year. Unused days carry over.", muted: [] },
+    { id: "p2", ordinal: 1, page: 1, heading_path: "Leave", token_count: 31, text: "Unused days carry over. Parental leave allows sixteen weeks of paid absence.", muted: [[0, 23]] },
+    { id: "p3", ordinal: 2, page: 2, heading_path: "Expenses", token_count: 20, text: text(3), muted: [] },
+    { id: "p4", ordinal: 3, page: 4, heading_path: "Expenses", token_count: 20, text: "Hotels are capped at two hundred dollars a night and receipts are required.", muted: [] },
+  ];
+  return {
+    id: d.id, collection_id: "col-1", name: d.name, status: d.status, error: d.error, current_version_id: "v2", pages: 12, can_edit: true, passages,
+    versions: [
+      { id: "v2", size_bytes: 482000, mime_type: PDF, pages: 12, chunks: 48, uploaded_by_name: "Alex Editor", uploaded_at: NOW(), replaced_at: null },
+      { id: "v1", size_bytes: 450000, mime_type: PDF, pages: 11, chunks: 44, uploaded_by_name: "Sam Reader", uploaded_at: new Date(Date.now() - 9 * 86400000).toISOString(), replaced_at: NOW() },
+    ],
+  };
+}
+
+// ------------------------------------------------------------------- settings
+
+export interface SettingsCalls {
+  puts: Record<string, unknown>[];
+  reverts: { id: string; confirm: boolean }[];
+  estimates: Record<string, unknown>[];
+}
+
+const FIELDS = [
+  { name: "embedding_model", default: "gemini-embedding-001", needs_reindex: true },
+  { name: "embedding_dim", default: 1536, min: 128, max: 3072, needs_reindex: true },
+  { name: "chunk_size", default: 512, min: 128, max: 2048, needs_reindex: true },
+  { name: "chunk_overlap", default: 64, min: 0, max: 256, needs_reindex: true },
+  { name: "top_k_dense", default: 10, min: 1, max: 50, needs_reindex: false },
+  { name: "top_k_sparse", default: 10, min: 1, max: 50, needs_reindex: false },
+  { name: "top_k_fused", default: 10, min: 1, max: 100, needs_reindex: false },
+  { name: "top_k_final", default: 5, min: 1, max: 20, needs_reindex: false },
+  { name: "rrf_k", default: 60, min: 1, max: 200, needs_reindex: false },
+  { name: "rerank", default: true, needs_reindex: false },
+  { name: "relevance_threshold", default: 0, min: 0, max: 1, needs_reindex: false },
+  { name: "answer_model", default: "gemini-3.5-flash-lite", needs_reindex: false },
+  { name: "max_answer_tokens", default: 1024, min: 256, max: 8192, needs_reindex: false },
+  { name: "memory_window", default: 6, min: 0, max: 20, needs_reindex: false },
+  { name: "answer_cache_seconds", default: 3600, choices: [0, 900, 3600, 86400], needs_reindex: false },
+];
+const DEFAULT_PROMPT = "You are a knowledgeable assistant. Answer questions based strictly on the provided passages.";
+
+export async function mockSettings(page: Page): Promise<SettingsCalls> {
+  const calls: SettingsCalls = { puts: [], reverts: [], estimates: [] };
+  let values: Record<string, unknown> = Object.fromEntries(FIELDS.map((f) => [f.name, f.default]));
+  let prompt = DEFAULT_PROMPT;
+  const history: { id: string; changed_at: string; changed_by: string; changes: unknown[] }[] = [
+    { id: "h2", changed_at: NOW(), changed_by: "Ada Admin", changes: [{ field: "top_k_final", from: 5, to: 8 }] },
+    { id: "h1", changed_at: new Date(Date.now() - 86400000).toISOString(), changed_by: "Ada Admin", changes: [{ field: "answer_cache_seconds", from: 3600, to: 900 }] },
+  ];
+  const estimateFor = (patch: Record<string, unknown>) => {
+    const changed = Object.keys(patch).filter((k) => patch[k] !== values[k]);
+    const needs = changed.some((k) => FIELDS.find((f) => f.name === k)?.needs_reindex);
+    return { changed, needs_reindex: needs, documents: 3, passages_now: 120, passages_after: needs ? 240 : 120, tokens_to_embed: needs ? 120000 : 0, cost_usd: needs ? 0.018 : 0, minutes: needs ? 2 : 0, assumptions: { usd_per_million_tokens: 0.15, tokens_per_minute: 100000 } };
+  };
+
+  await page.route(/\/api\/settings(\/.*)?$/, async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace("/api", "");
+    const method = route.request().method();
+    const b = body(route);
+    if (path === "/settings" && method === "GET") return json(route, { settings: values, system_prompt: prompt, default_system_prompt: DEFAULT_PROMPT, fields: FIELDS, answer_models: ["gemini-3.5-flash-lite", "gemini-3.8-flash"], embedding_models: ["gemini-embedding-001"] });
+    if (path === "/settings/history") return json(route, history);
+    if (path === "/settings/estimate") {
+      calls.estimates.push(b);
+      return json(route, estimateFor(b.settings));
+    }
+    if (path === "/settings" && method === "PUT") {
+      const est = estimateFor(b.settings);
+      if (b.settings.chunk_size === 64) return json(route, { detail: "chunk size: Input should be greater than or equal to 128" }, 422);
+      if (est.needs_reindex && !b.confirm_reindex) return json(route, { detail: { code: "reindex_required", message: "This change means every document is processed again. Confirm to continue.", estimate: est } }, 409);
+      calls.puts.push(b);
+      values = { ...values, ...b.settings };
+      if (b.system_prompt !== undefined && b.system_prompt !== null) prompt = b.system_prompt;
+      history.unshift({ id: `h${history.length + 1}`, changed_at: NOW(), changed_by: "Ada Admin", changes: est.changed.map((c) => ({ field: c, from: null, to: b.settings[c] })) });
+      return json(route, { saved: true, estimate: est, reindexed: est.needs_reindex ? 3 : 0 });
+    }
+    if (path.endsWith("/revert")) {
+      const id = path.split("/")[3];
+      calls.reverts.push({ id, confirm: !!b.confirm_reindex });
+      if (id === "h1" && !b.confirm_reindex) return json(route, { detail: { code: "reindex_required", message: "This change means every document is processed again. Confirm to continue.", estimate: estimateFor({ chunk_size: 256 }) } }, 409);
+      return json(route, { saved: true, estimate: estimateFor({}), reindexed: id === "h1" ? 3 : 0 });
+    }
+    return json(route, { detail: "Not found." }, 404);
+  });
+  return calls;
+}
+
+// -------------------------------------------------------------------- account
+
+export interface AccountCalls {
+  password: Record<string, unknown>[];
+  totpConfirm: string[];
+  totpOff: string[];
+  endedSessions: string[];
+  setPassword: Record<string, unknown>[];
+}
+
+export async function mockAccount(page: Page, opts: { totpEnabled?: boolean } = {}): Promise<AccountCalls> {
+  const calls: AccountCalls = { password: [], totpConfirm: [], totpOff: [], endedSessions: [], setPassword: [] };
+  const flag = flags.get(page)!;
+  flag.totp = opts.totpEnabled ?? false;
+  const sessions = [
+    { id: "s1", created_at: NOW(), last_seen_at: NOW(), ip: "10.0.0.5", user_agent: "Chrome on Mac", current: true },
+    { id: "s2", created_at: new Date(Date.now() - 2 * 86400000).toISOString(), last_seen_at: new Date(Date.now() - 3600000).toISOString(), ip: "10.0.0.9", user_agent: "Safari on iPhone", current: false },
+  ];
+  await page.route(/\/api\/auth\/(password|totp.*|sessions.*|set-password)$/, async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/auth", "");
+    const method = route.request().method();
+    const b = body(route);
+    if (path === "/password") {
+      if (b.current_password !== "correct horse battery") return json(route, { detail: "Your current password is incorrect." }, 400);
+      calls.password.push(b);
+      return json(route, { csrf_token: "csrf-2" });
+    }
+    if (path === "/totp/setup") return json(route, { secret: "JBSWY3DPEHPK3PXP", otpauth_uri: "otpauth://totp/Retriv:sam@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Retriv" });
+    if (path === "/totp/confirm") {
+      if (b.code !== "123456") return json(route, { detail: "That code didn't match. Check the code in your app and try again." }, 400);
+      calls.totpConfirm.push(b.code);
+      flag.totp = true;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/totp" && method === "DELETE") {
+      if (b.password !== "correct horse battery") return json(route, { detail: "Your password is incorrect." }, 400);
+      calls.totpOff.push("off");
+      flag.totp = false;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/sessions" && method === "GET") return json(route, sessions);
+    if (path.startsWith("/sessions/") && method === "DELETE") {
+      calls.endedSessions.push(path.split("/")[2]);
+      sessions.splice(1, 1);
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/set-password") {
+      if (b.token === "expired") return json(route, { detail: "This link is invalid or has expired. Ask an admin for a new one." }, 400);
+      calls.setPassword.push(b);
+      return route.fulfill({ status: 204 });
+    }
+    return json(route, { detail: "Not found." }, 404);
+  });
+  return calls;
+}
