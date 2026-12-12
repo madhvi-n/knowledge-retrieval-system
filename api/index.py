@@ -2,6 +2,7 @@
 
 import threading
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from pathlib import Path
 
 from core.search.base import SearchBackend
@@ -36,10 +37,11 @@ class StaticIndex(IndexView):
 class LocalFileIndex(IndexView):
     """Reads the index folder the worker saves, and reloads when `chunks.json` changes."""
 
-    def __init__(self, directory: Path | str, dim: int):
+    def __init__(self, directory: Path | str, dim: Callable[[], int]):
+        """`dim` says how long a vector is when there is no saved index yet; it is asked only then."""
         self._file = Path(directory) / "chunks.json"
         self._directory, self._dim = Path(directory), dim
-        self._backend: SearchBackend = LocalBackend(dim)
+        self._backend: SearchBackend | None = None
         self._stamp = 0
         self._lock = threading.Lock()
 
@@ -49,8 +51,8 @@ class LocalFileIndex(IndexView):
         except FileNotFoundError:
             stamp = 0
         with self._lock:
-            if stamp != self._stamp:
-                self._backend = LocalBackend.load(self._directory) if stamp else LocalBackend(self._dim)
+            if self._backend is None or stamp != self._stamp:
+                self._backend = LocalBackend.load(self._directory) if stamp else LocalBackend(self._dim())
                 self._stamp = stamp
             return self._backend, str(stamp)
 

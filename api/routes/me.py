@@ -1,12 +1,11 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
 
 from api import permissions
 from api.deps import Auth, Db, Reader, current_user_any_state
 from api.schemas import UserOut
-from core.settings import RetrievalSettings
 from db.models import Chunk, Collection, Document, DocumentVersion, IngestionJob
 
 router = APIRouter()
@@ -28,7 +27,7 @@ def me(auth: Annotated[Auth, Depends(current_user_any_state)], db: Db) -> dict[s
 
 
 @router.get("/status")
-def status(auth: Reader, db: Db) -> dict[str, object]:
+def status(auth: Reader, db: Db, request: Request) -> dict[str, object]:
     """Counts cover only the collections the user can read."""
     readable = permissions.readable_collections(db, auth.user)
     documents = (
@@ -63,12 +62,12 @@ def status(auth: Reader, db: Db) -> dict[str, object]:
         )
         or 0
     )
-    defaults = RetrievalSettings()
+    stored = request.app.state.settings_store.retrieval
     return {
         "state": "empty" if documents == 0 else ("indexing" if running else "ready"),
         "documents": documents,
         "passages": passages,
         "running_jobs": running,
-        "embedding_model": defaults.embedding_model,
-        "answer_model": defaults.answer_model,
+        "embedding_model": stored.embedding_model,
+        "answer_model": stored.answer_model,
     }

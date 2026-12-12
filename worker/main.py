@@ -4,11 +4,13 @@ import logging
 import signal
 import time
 from pathlib import Path
+from typing import cast
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from api.config import get_settings
+from api.settings_store import current
 from core.files import LocalFileStore
 from core.parsing.ocr import DocumentIntelligenceOcr, OcrEngine
 from core.providers import get_provider
@@ -26,8 +28,13 @@ log = logging.getLogger("retriv.worker")
 def build_ingestor() -> Ingestor:
     settings = get_settings()
     settings.check_startup()
-    retrieval = RetrievalSettings()  # stored settings arrive in milestone 7
     sessions = sessionmaker(create_engine(settings.database_url, pool_pre_ping=True), expire_on_commit=False)
+
+    def load_retrieval() -> RetrievalSettings:
+        with sessions() as db:
+            return current(db)[0]
+
+    retrieval = load_retrieval()
     index_dir = Path(settings.index_dir)
     backend = (
         LocalBackend.load(index_dir) if (index_dir / "chunks.json").exists() else LocalBackend(retrieval.embedding_dim)
@@ -35,7 +42,7 @@ def build_ingestor() -> Ingestor:
     ocr: OcrEngine | None = None
     if settings.document_intelligence_endpoint and settings.document_intelligence_key:
         ocr = DocumentIntelligenceOcr(settings.document_intelligence_endpoint, settings.document_intelligence_key)
-    return Ingestor(
+    ingestor = Ingestor(
         sessions=sessions,
         queue=PostgresJobQueue(sessions),
         store=LocalFileStore(settings.file_store_dir),
@@ -43,9 +50,13 @@ def build_ingestor() -> Ingestor:
         provider=get_provider(settings.model_provider),
         retrieval=retrieval,
         config=settings,
+        load_retrieval=load_retrieval,
         ocr=ocr,
-        persist=lambda: backend.save(index_dir),
+        persist=lambda: cast(LocalBackend, ingestor.backend).save(
+            index_dir
+        ),  # the backend is replaced if the vector size changes
     )
+    return ingestor
 
 
 def main() -> None:

@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     first_token_seconds: float = 10.0  # wait this long for a first word before using the secondary
     azure_openai_endpoint: str = ""
     azure_openai_key: str = ""
+    # Assumptions behind the re-index estimate shown before an admin saves a settings change.
+    embedding_usd_per_million_tokens: float = 0.15
+    reindex_tokens_per_minute: int = 100_000
     document_intelligence_endpoint: str = ""  # Azure Document Intelligence, for scanned PDFs
     document_intelligence_key: str = ""
     argon2_memory_kib: int = 65536

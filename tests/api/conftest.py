@@ -152,7 +152,7 @@ class World:
     def set_retrieval(self, **changes: Any) -> None:
         """Change retrieval settings for this world, both for the worker and for asking."""
         self.retrieval = self.retrieval.model_copy(update=changes)
-        self.app.state.retrieval = self.retrieval
+        self.app.state.settings_store.set_fixed(self.retrieval)
 
     def use_fallback(self, provider: Any, model: str = "backup-model", first_token_seconds: float = 5.0) -> None:
         self.hub._secondary = provider

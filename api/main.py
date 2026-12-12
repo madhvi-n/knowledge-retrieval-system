@@ -14,7 +14,9 @@ from api.models import ModelHub
 from api.permissions import NotVisible
 from api.ratelimit import MemoryRateLimiter, RateLimiter, RedisRateLimiter
 from api.routes import admin, ask, auth, collections, conversations, documents, health, me
+from api.routes import settings as settings_routes
 from api.security import SecretBox, hash_password, make_hasher
+from api.settings_store import SettingsStore
 from core.files import FileStore, LocalFileStore
 from core.settings import RetrievalSettings
 from db.queue import JobQueue, PostgresJobQueue
@@ -65,10 +67,11 @@ def create_app(
     app.state.limiter = limiter or _default_limiter(settings)
     app.state.clock = clock or (lambda: datetime.now(UTC))
     app.state.file_store = file_store or LocalFileStore(settings.file_store_dir)
-    # Stored settings (milestone 7) will replace these defaults; admins' answer instructions too.
-    app.state.retrieval = retrieval or RetrievalSettings()
-    app.state.system_prompt = None
-    app.state.index = index or LocalFileIndex(settings.index_dir, app.state.retrieval.embedding_dim)
+    # Admin-changed settings live in the database; `retrieval` pins them for tests.
+    app.state.settings_store = SettingsStore(app.state.sessionmaker, fixed=retrieval)
+    app.state.index = index or LocalFileIndex(
+        settings.index_dir, lambda: app.state.settings_store.retrieval.embedding_dim
+    )
     app.state.models = models or ModelHub(settings)
     app.state.cache = cache or _default_cache(settings)
     app.state.queue = queue or PostgresJobQueue(app.state.sessionmaker, app.state.clock)
@@ -88,6 +91,7 @@ def create_app(
         documents.router,
         ask.router,
         conversations.router,
+        settings_routes.router,
     ):
         app.include_router(router, prefix="/api")
     return app

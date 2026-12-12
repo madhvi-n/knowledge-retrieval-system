@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from core.answer import DEFAULT_SYSTEM_PROMPT, Delta, Done, Turn, answer_stream
+from core.answer import Delta, Done, Turn, answer_stream
 from core.evidence import supporting_sentence
 from core.memory import summarise
 from core.rerank import select_passages
@@ -28,6 +28,7 @@ from db.models import Conversation, Document, Message, MessageSource
 log = logging.getLogger("retriv.ask")
 
 SEARCH_DOWN = "The search service isn't responding. Try again in a moment."
+REBUILDING = "The search index is being rebuilt after a settings change. Try again in a few minutes."
 ANSWER_DOWN = "The answer service isn't responding. Try again in a moment."
 
 
@@ -141,9 +142,9 @@ def _save_answer(
     return message.id
 
 
-def _memory_summary(state: Any, db: Session, run: AskRun, provider: Any) -> str | None:
+def _memory_summary(retrieval: Any, db: Session, run: AskRun, provider: Any) -> str | None:
     """Fold turns that fell out of the memory window into the conversation's summary."""
-    window = state.retrieval.memory_window * 2
+    window = retrieval.memory_window * 2
     conversation = db.get(Conversation, run.conversation_id)
     if conversation is None or window == 0 or len(run.history) <= window:
         return None
@@ -152,7 +153,7 @@ def _memory_summary(state: Any, db: Session, run: AskRun, provider: Any) -> str 
         try:
             conversation.summary = summarise(
                 provider,
-                state.retrieval.answer_model,
+                retrieval.answer_model,
                 conversation.summary,
                 older[conversation.summarised_count :],
             )
@@ -173,9 +174,9 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
     def elapsed() -> int:
         return int((time.perf_counter() - started) * 1000)
 
-    retrieval = state.retrieval
+    retrieval = state.settings_store.retrieval
     do_rerank = retrieval.rerank if run.rerank is None else run.rerank
-    prompt = state.system_prompt or DEFAULT_SYSTEM_PROMPT
+    prompt = state.settings_store.system_prompt
     backend, token = state.index.current()
     ttl = retrieval.answer_cache_seconds
     first_turn = not run.history
@@ -216,6 +217,9 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
                 log.error("embed_failed error=%s", type(e).__name__)
                 yield ev("error", code="search_unavailable", message=SEARCH_DOWN)
                 return
+            if getattr(backend, "dim", retrieval.embedding_dim) != retrieval.embedding_dim:
+                yield ev("error", code="index_rebuilding", message=REBUILDING)
+                return
             yield ev("stage", stage="searching_keywords")
             with state.index.lock:
                 hits = backend.hybrid(
@@ -232,7 +236,7 @@ def ask_events(state: Any, run: AskRun) -> Iterator[bytes]:
 
         yield ev("stage", stage="writing")
         provider = state.models.answerer()
-        summary = _memory_summary(state, db, run, provider) if passages else None
+        summary = _memory_summary(retrieval, db, run, provider) if passages else None
         text, notified, ttft = "", False, None
         result = None
         try:

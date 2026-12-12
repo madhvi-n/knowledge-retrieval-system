@@ -62,6 +62,7 @@ class Ingestor:
         provider: ModelProvider,
         retrieval: RetrievalSettings,
         config: Settings,
+        load_retrieval: Callable[[], RetrievalSettings] | None = None,
         ocr: OcrEngine | None = None,
         persist: Callable[[], None] = lambda: None,
         sleep: Callable[[float], None] = time.sleep,
@@ -70,6 +71,7 @@ class Ingestor:
         self.sessions, self.queue, self.store = sessions, queue, store
         self.backend, self.provider, self.retrieval, self.config = backend, provider, retrieval, config
         self.ocr, self.persist, self.sleep, self.clock = ocr, persist, sleep, clock
+        self.load_retrieval = load_retrieval
 
     # ------------------------------------------------------------------ loop
 
@@ -95,6 +97,9 @@ class Ingestor:
     # --------------------------------------------------------------- one job
 
     def _process(self, job: ClaimedJob) -> None:
+        if self.load_retrieval is not None:
+            self.retrieval = self.load_retrieval()  # admins may have changed chunking or models since the last job
+        self._match_index_to_settings()
         with self.sessions() as db:
             version = db.get(DocumentVersion, job.document_version_id)
             document = db.get(Document, version.document_id) if version else None
@@ -151,6 +156,17 @@ class Ingestor:
             self.backend.delete_version(old_version_id)
         self.persist()
         self.queue.finish(job.id)
+
+    def _match_index_to_settings(self) -> None:
+        """If the embedding size changed, the old vectors are useless: start an empty index.
+
+        Every document is queued for processing again when that setting is saved, so the index fills up
+        again; until then, questions say the index is being rebuilt.
+        """
+        dim = getattr(self.backend, "dim", None)
+        if dim is not None and dim != self.retrieval.embedding_dim:
+            self.backend = type(self.backend)(self.retrieval.embedding_dim)  # type: ignore[call-arg]
+            self.persist()
 
     def _read(self, job: ClaimedJob, data: bytes, mime: str) -> tuple[list[tuple[int | None, str]], int | None, int]:
         from core.parsing.detect import KIND_OF_MIME
