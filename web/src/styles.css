@@ -275,6 +275,16 @@ label.lbl {
   font-size: 13px;
 }
 
+.standin-notice {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 8px 16px;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
 /* ---- sign-in ---- */
 .centered {
   min-height: 100%;

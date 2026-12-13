@@ -305,6 +305,7 @@ def test_the_public_config_needs_no_sign_in_and_shows_analytics_only_when_config
     assert body["uploads"]["max_mb"] == off.app.state.settings.max_upload_mb
     assert "PDF" in body["uploads"]["supported"]
     assert body["policy"] == {"version": 1, "updated": None}
+    assert body["stand_in_model"] is False
     on: World = make_world(
         posthog_key="phc_test_public_project_key",
         posthog_host="https://eu.i.posthog.com/",
@@ -320,6 +321,40 @@ def test_the_public_config_needs_no_sign_in_and_shows_analytics_only_when_config
         "organisation": "Example Ltd",
         "contact": "privacy@example.com",
         "policy": {"version": 3, "updated": "1 January 2027"},
+        "stand_in_model": False,
         "uploads": r.json()["uploads"],
     }
     assert "secret" not in r.text.lower() and "database" not in r.text.lower()  # no other setting leaks into it
+
+
+@pytest.mark.parametrize(
+    ("app_env", "provider", "expected"),
+    [
+        ("production", "fake", True),  # the stand-in in production: the page must say so
+        ("production", "anthropic", False),
+        ("test", "fake", False),  # tests and local demos use it on purpose
+    ],
+)
+def test_the_public_config_says_when_production_answers_with_the_stand_in(
+    monkeypatch: pytest.MonkeyPatch, app_env: str, provider: str, expected: bool
+) -> None:
+    from cryptography.fernet import Fernet
+    from fastapi.testclient import TestClient
+
+    from api.main import create_app
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1/db")
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6379/0")
+    settings = Settings(
+        app_env=app_env,
+        answer_provider=provider,
+        secret_key="x" * 40,
+        totp_encryption_key=Fernet.generate_key().decode(),  # made up for this test only
+        cookie_secure=True,
+        allowed_hosts="app.example.com",
+        database_url="postgresql+psycopg://u:p@127.0.0.1/db",
+    )
+    body = TestClient(create_app(settings), base_url="https://app.example.com").get("/api/public-config").json()
+    assert body["stand_in_model"] is expected
+    assert Settings(app_env=app_env, answer_provider=provider).stand_in_model is expected
+    assert Settings(app_env=app_env, model_provider=provider).stand_in_model is expected  # also when it is the default

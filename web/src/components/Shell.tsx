@@ -6,6 +6,7 @@ import { api } from "../api/client";
 import type { Status } from "../api/types";
 import { useAuth } from "../auth";
 import { Sidebar } from "./Sidebar";
+import { StandInNotice } from "./StandInNotice";
 
 /** Signed-in frame: sidebar on wide screens, a menu button on narrow ones. */
 export function Shell() {
@@ -29,6 +30,7 @@ export function Shell() {
       <Sidebar documents={documents} />
       <button className="scrim" aria-label="Close menu" onClick={() => setOpen(false)} />
       <div className="sheet-page">
+        <StandInNotice />
         <div className="topbar">
           <button className="btn ghost icon" aria-label="Open menu" aria-expanded={open} aria-controls="sidebar" onClick={() => setOpen(true)}>
             <IconMenu2 size={18} stroke={1.5} />

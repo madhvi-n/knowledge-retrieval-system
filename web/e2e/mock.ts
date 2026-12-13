@@ -30,6 +30,8 @@ export interface Options {
   conversations?: { id: string; title: string; updated_at: string }[];
   /** Pretend the operator configured analytics (PostHog at https://posthog.test). Off by default. */
   analytics?: boolean;
+  /** Pretend the server answers with the offline stand-in (a production deployment with no real model). */
+  standIn?: boolean;
 }
 
 export async function mockApi(page: Page, opts: Options = {}): Promise<Calls> {
@@ -58,6 +60,7 @@ export async function mockApi(page: Page, opts: Options = {}): Promise<Calls> {
         organisation: opts.analytics ? "Example Ltd" : null,
         contact: opts.analytics ? "privacy@example.com" : null,
         policy: { version: 1, updated: "12 December 2026" },
+        stand_in_model: opts.standIn ?? false,
         uploads: { max_files: 20, max_mb: 25, supported: "PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), HTML, Markdown and plain text" },
       });
     }

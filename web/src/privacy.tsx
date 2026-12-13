@@ -10,9 +10,11 @@ interface PublicConfig {
   contact: string | null;
   policy: { version: number; updated: string | null };
   uploads: { max_files: number; max_mb: number; supported: string };
+  /** True when this production deployment answers with the offline stand-in instead of a real model. */
+  stand_in_model: boolean;
 }
 
-const OFF: PublicConfig = { analytics: null, organisation: null, contact: null, policy: { version: 0, updated: null }, uploads: { max_files: 0, max_mb: 0, supported: "" } };
+const OFF: PublicConfig = { analytics: null, organisation: null, contact: null, policy: { version: 0, updated: null }, uploads: { max_files: 0, max_mb: 0, supported: "" }, stand_in_model: false };
 const Context = createContext<PublicConfig>(OFF);
 
 /** Reads what the sign-in and cookie pages need before anyone is signed in, and hands analytics its settings. */

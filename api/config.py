@@ -109,6 +109,12 @@ class Settings(BaseSettings):
         return self.app_env == "production"
 
     @property
+    def stand_in_model(self) -> bool:
+        """True when a production deployment answers with the offline stand-in instead of a real model. The web app
+        then says so, so nobody mistakes its quoted snippets for model output."""
+        return self.is_production and self.answerer_name == "fake"
+
+    @property
     def hosts(self) -> set[str]:
         return {h.strip().lower() for h in self.allowed_hosts.split(",") if h.strip()}
 
