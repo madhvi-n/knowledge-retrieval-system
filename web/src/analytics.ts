@@ -111,6 +111,8 @@ function stop(): void {
     client = null;
   }
   forget();
+  // The library can write its cookie once more while it winds down (a flush or a session timer), so clean up again.
+  for (const delay of [300, 1500, 5000]) setTimeout(() => (client === null ? forget() : undefined), delay);
 }
 
 /** Remove everything the library stored: cookies and local storage entries that start with ph_. */
