@@ -24,14 +24,18 @@ services:
     image: ${WEB_IMAGE:-retriv-web:local}
     build: {context: ../../web}
     restart: unless-stopped
-    environment: {POSTHOG_ORIGINS: "${POSTHOG_ORIGINS:-}"}
+    # TRUSTED_PROXY: the address or network of a proxy we run in front of this one (the Caddy profile); its X-Forwarded-*
+    # headers are believed, nobody else's. Leave unset when you reach the app through the SSH tunnel.
+    environment: {POSTHOG_ORIGINS: "${POSTHOG_ORIGINS:-}", TRUSTED_PROXY: "${TRUSTED_PROXY:-127.0.0.1}"}
     ports: ["127.0.0.1:${WEB_PORT:-8081}:80"]
     depends_on: [api]
   api:
+    # uvicorn believes X-Forwarded-* only from a peer inside FORWARDED_ALLOW_IPS: by default the private ranges Docker
+    # hands out to networks. Only the web container can reach the API, and nginx overwrites the header (web/nginx.conf).
     image: ${API_IMAGE:-retriv-api:local}
     build: {context: ../..}
     restart: unless-stopped
-    command: sh -c "python -m db.migrate && uvicorn api.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"
+    command: sh -c "python -m db.migrate && uvicorn api.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='${FORWARDED_ALLOW_IPS:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}'"
     env_file: [.env]
     environment: &paths
       DATABASE_URL: postgresql+psycopg://retriv:${POSTGRES_PASSWORD}@postgres:5432/retriv
