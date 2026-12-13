@@ -4,14 +4,20 @@
 #
 #   retriv.sh deploy <release-dir>   build and start that release; go back to the previous one if it is not healthy
 #   retriv.sh rollback               start the previous release again (data is kept)
+#   retriv.sh backup                 dump the database and archive the uploaded files into backups/ (mode 600, last 7 kept)
+#   retriv.sh restore <backup> --yes put a backup back (database and files together); the stack is stopped meanwhile
 #   retriv.sh status
 #
+# Every deploy that follows a previous release takes a backup first (set SKIP_BACKUP=1 to skip it, not recommended).
+
 # A release is a folder under releases/ holding the code at one commit. `current` and `previous` record which.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE="$ROOT/state"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-300}"
+BACKUP_DIR="${BACKUP_DIR:-$ROOT/backups}"
+KEEP_BACKUPS="${KEEP_BACKUPS:-7}"
 export COMPOSE_PROJECT_NAME=retriv
 mkdir -p "$STATE"
 exec 9>"$STATE/.lock"
@@ -40,6 +46,51 @@ wait_healthy() {
   return 1
 }
 
+# A backup is two files with one timestamp: <stamp>.dump (pg_dump custom format) and <stamp>.appdata.tar (uploaded files and
+# the local search index, the `appdata` volume). They belong together: restore both or neither. Both are mode 600.
+backup() {
+  local release stamp base
+  release="$(read_state current)"
+  [ -n "$release" ] && [ -d "$release" ] || { echo "nothing is deployed yet, so there is nothing to back up" >&2; return 1; }
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  base="$BACKUP_DIR/retriv-$stamp"
+  (umask 077 && mkdir -p "$BACKUP_DIR") && chmod 700 "$BACKUP_DIR"
+  if ! { (umask 077 && compose "$release" exec -T postgres pg_dump -U retriv -Fc retriv >"$base.dump.partial") &&
+    compose "$release" exec -T postgres pg_restore --list <"$base.dump.partial" >/dev/null &&
+    (umask 077 && compose "$release" exec -T api tar -cf - -C /data . >"$base.appdata.tar.partial") &&
+    [ -s "$base.appdata.tar.partial" ]; }; then
+    rm -f "$base.dump.partial" "$base.appdata.tar.partial"
+    echo "backup failed" >&2
+    return 1
+  fi
+  mv "$base.dump.partial" "$base.dump" && mv "$base.appdata.tar.partial" "$base.appdata.tar"
+  chmod 600 "$base.dump" "$base.appdata.tar"
+  # Keep the newest KEEP_BACKUPS; the stamp sorts by time. (|| true: nothing to delete is not an error.)
+  { printf '%s\n' "$BACKUP_DIR"/retriv-*.dump | sort -r | tail -n +"$((KEEP_BACKUPS + 1))" | while read -r old; do rm -f "$old" "${old%.dump}.appdata.tar"; done; } || true
+  printf '%s\tbackup\t%s\tok\n' "$(date -u +%FT%TZ)" "$(basename "$base")" >>"$STATE/history.log"
+  echo "backed up to $base.dump and $base.appdata.tar"
+}
+
+# Put a backup back. Stops the API and worker, replaces the database contents and the appdata volume, starts them again.
+restore() {
+  local name="${1:-}" base release
+  [ -n "$name" ] && [ "${2:-}" = "--yes" ] || { echo "usage: retriv.sh restore <backup name or path> --yes   (replaces ALL current data)" >&2; return 2; }
+  case "$name" in */*) base="$name" ;; *) base="$BACKUP_DIR/$name" ;; esac
+  base="${base%.dump}"; base="${base%.appdata.tar}"
+  [ -f "$base.dump" ] && [ -f "$base.appdata.tar" ] || { echo "need both $base.dump and $base.appdata.tar" >&2; return 1; }
+  release="$(read_state current)"
+  [ -n "$release" ] && [ -d "$release" ] || { echo "nothing is deployed; deploy a release first, then restore" >&2; return 1; }
+  compose "$release" exec -T postgres pg_restore --list <"$base.dump" >/dev/null || { echo "the dump is not readable" >&2; return 1; }
+  compose "$release" stop api worker
+  compose "$release" up -d postgres redis
+  compose "$release" exec -T postgres pg_restore -U retriv -d retriv --clean --if-exists --no-owner <"$base.dump"
+  compose "$release" run --rm --no-deps -T api sh -c 'find /data -mindepth 1 -delete && tar -xf - -C /data' <"$base.appdata.tar"
+  compose "$release" up -d api worker
+  wait_healthy "$release" || { echo "restored, but the API is not healthy" >&2; return 1; }
+  printf '%s\trestore\t%s\tok\n' "$(date -u +%FT%TZ)" "$(basename "$base")" >>"$STATE/history.log"
+  echo "restored $(basename "$base")"
+}
+
 # One settings file serves every release: the first time, adopt the one the Playwright set-up wrote beside the code.
 start() {
   if [ ! -f "$ROOT/.env" ] && [ -f "$ROOT/deploy/vm/.env" ]; then cp -p "$ROOT/deploy/vm/.env" "$ROOT/.env"; fi
@@ -58,6 +109,10 @@ case "${1:-status}" in
     [ -f "$new/deploy/vm/docker-compose.yml" ] || { echo "$new is not a release" >&2; exit 1; }
     [ -f "$ROOT/.env" ] || [ -f "$ROOT/deploy/vm/.env" ] || { echo "no .env: run the Playwright set-up first" >&2; exit 1; }
     current="$(read_state current)"
+    # A release after a previous one may migrate the database: keep a copy to go back to (D4 in docs/security/).
+    if [ -n "$current" ] && [ "${SKIP_BACKUP:-0}" != 1 ]; then
+      backup || { echo "not deploying without a backup (SKIP_BACKUP=1 overrides)" >&2; exit 1; }
+    fi
     if start "$new" && wait_healthy "$new"; then
       [ -n "$current" ] && [ "$current" != "$new" ] && write_state previous "$current"
       write_state current "$new"
@@ -81,9 +136,11 @@ case "${1:-status}" in
     write_state current "$prev"; write_state previous "$cur"
     printf '%s\trollback\t%s\tok\n' "$(date -u +%FT%TZ)" "$(basename "$prev")" >>"$STATE/history.log"
     echo "rolled back to $(basename "$prev")" ;;
+  backup) backup ;;
+  restore) shift; restore "$@" ;;
   status)
     echo "current:  $(read_state current)"; echo "previous: $(read_state previous)"
     tail -n 5 "$STATE/history.log" 2>/dev/null || true
     sudo docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --format '{{.Names}}\t{{.Status}}' ;;
-  *) echo "usage: retriv.sh deploy <release-dir> | rollback | status" >&2; exit 2 ;;
+  *) echo "usage: retriv.sh deploy <release-dir> | rollback | backup | restore <backup> --yes | status" >&2; exit 2 ;;
 esac

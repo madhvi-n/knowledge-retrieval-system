@@ -37,6 +37,19 @@ Rolling back does not undo data: documents uploaded and answers given during the
 | A file store | Restore the container from soft delete (`az storage blob undelete` per blob, or the portal's undelete). If files are truly gone, the documents still exist but processing them again fails with a plain message; ask the editor to upload them again. |
 | A leaked secret | Rotate it in Key Vault (`az keyvault secret set`), then create a new revision (`az containerapp revision restart`). For `secret-key`, everyone is signed out; for `totp-encryption-key`, two-step codes stop working and must be re-enrolled, so rotate it only when you must. For a model key, also revoke it at the vendor. |
 
+### Restore on the shared VM (Docker Compose deployment)
+
+Backups are made by `retriv.sh` on the VM, not by Azure: see "Backups and restore" in [vm-deploy.md](vm-deploy.md).
+
+1. List what there is: `ls -l ~/<folder>/backups`. A backup is a pair, `retriv-<time>.dump` (database) and
+   `retriv-<time>.appdata.tar` (uploaded files and search index). Pick the newest one from before the problem.
+2. `~/<folder>/retriv.sh restore retriv-<time> --yes`. It stops the API and worker, replaces the database and the
+   files together, starts them and waits for health. Everything saved after the backup is gone.
+3. Run the smoke test through the tunnel (`python scripts/smoke.py http://localhost:<port>`), sign in and open a document.
+4. A deploy takes a backup before it starts; a daily one is a crontab line:
+   `15 2 * * * /home/<user>/<folder>/retriv.sh backup >> /home/<user>/<folder>/state/backup.log 2>&1`.
+   Backups on the VM's own disk do not protect against losing the VM: copy them elsewhere.
+
 After any restore, run the smoke test: `python scripts/smoke.py https://<web address>`.
 
 ## Alerts and what to do

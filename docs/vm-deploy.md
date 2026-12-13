@@ -66,7 +66,8 @@ CI passes on main
 `retriv.sh` keeps the last five releases and records `current` and `previous` in `state/`. On the VM:
 `~/<username>/retriv.sh status`.
 
-Database changes stay forward-only and additive, so going back one release never needs a database restore.
+Database changes stay forward-only and additive, so going back one release never needs a database restore. As a
+safety net each deploy takes a backup first (see Backups and restore below).
 
 ## One-time setup
 
@@ -110,6 +111,36 @@ nothing on the VM.
 **Known gap before the first real run:** the pipeline logs in to the VM as its own identity, so `~` is a different
 home folder from the one the Playwright set-up used. The workflow must use the full path
 `/home/<your user>/<username>` and run as that user, and this has not been changed or tried yet.
+
+## Backups and restore
+
+Everything Retriv keeps is in two Docker volumes: the database (`pgdata`) and the uploaded files with the local search
+index (`appdata`). `retriv.sh` backs both up together into `~/<folder>/backups/`:
+
+```bash
+~/<folder>/retriv.sh backup                       # one backup now
+ls -l ~/<folder>/backups                          # retriv-<UTC time>.dump  and  retriv-<UTC time>.appdata.tar
+~/<folder>/retriv.sh restore retriv-<UTC time> --yes
+```
+
+- `<...>.dump` is `pg_dump` in custom format of the `retriv` database; `<...>.appdata.tar` is a tar of `/data`. Both are
+  mode 600 in a mode 700 folder, and the newest 7 pairs are kept (`KEEP_BACKUPS`, default 7).
+- **Every deploy that follows a previous release takes a backup first** and stops if it cannot (`SKIP_BACKUP=1`
+  overrides, for an emergency only). That is the copy to go back to if a migration goes wrong.
+- **Restore** replaces all current data. It checks the dump is readable, stops the API and worker, loads the database
+  and the files, starts them again and waits for health. Restoring needs a deployed release (the stack is created
+  by a deploy first, then restored). The `.env` is not part of a backup: keep a copy of `TOTP_ENCRYPTION_KEY` and the other two
+  generated secrets somewhere safe, or two-step sign-in cannot be recovered.
+- **Daily backup** (suggested, not installed by anything here). Add this to the crontab of the user that owns the
+  folder (`crontab -e`), at a quiet hour:
+
+  ```
+  15 2 * * * /home/<user>/<folder>/retriv.sh backup >> /home/<user>/<folder>/state/backup.log 2>&1
+  ```
+
+  The user needs the same `sudo` rights for Docker that the deploy has. The backups sit on the VM's own disk, so
+  also copy them off the machine (for example to a storage account with soft delete) and try a restore on a
+  scratch Compose project (`COMPOSE_PROJECT_NAME=<scratch>`) now and then.
 
 ## Secrets: what goes where
 

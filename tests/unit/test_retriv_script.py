@@ -1,0 +1,132 @@
+"""deploy/vm/retriv.sh run for real against stand-ins for `docker`, `sudo` and `flock` that log their calls."""
+
+import os
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).parents[2] / "deploy" / "vm" / "retriv.sh"
+
+DOCKER = r"""#!/usr/bin/env bash
+args="$*"
+echo "$args" >>"$STUB_LOG"
+case "$args" in
+  *"ps -q api"*) echo cid ;;
+  inspect*) echo healthy ;;
+  *pg_dump*) [ -n "${FAIL_DUMP:-}" ] && exit 1; echo DUMPDATA ;;
+  *"pg_restore --list"*) cat >/dev/null ;;
+  *"pg_restore -U"*) echo "restored-dump:$(cat)" >>"$STUB_LOG" ;;
+  *"tar -cf"*) echo TARDATA ;;
+  *"tar -xf"*) echo "restored-files:$(cat)" >>"$STUB_LOG" ;;
+esac
+exit 0
+"""
+
+
+@pytest.fixture
+def vm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A folder laid out like ~/<folder> on the VM, with fake binaries first on PATH."""
+    root = tmp_path / "folder"
+    root.mkdir()
+    shutil.copy(SCRIPT, root / "retriv.sh")
+    (root / ".env").write_text("POSTGRES_PASSWORD=x\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, body in {"docker": DOCKER, "sudo": '#!/bin/sh\nexec "$@"\n', "flock": "#!/bin/sh\nexit 0\n"}.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("STUB_LOG", str(tmp_path / "docker.log"))
+    return root
+
+
+def release(root: Path, name: str) -> Path:
+    path = root / "releases" / name
+    (path / "deploy" / "vm").mkdir(parents=True)
+    (path / "deploy" / "vm" / "docker-compose.yml").write_text("services: {}\n")
+    return path
+
+
+def run(root: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(root / "retriv.sh"), *args], capture_output=True, text=True, env={**os.environ, **env}
+    )
+
+
+def log(root: Path) -> list[str]:
+    path = root.parent / "docker.log"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def test_the_first_release_has_nothing_to_back_up_and_the_second_is_backed_up_first(vm: Path) -> None:
+    one, two = release(vm, "one"), release(vm, "two")
+    first = run(vm, "deploy", str(one))
+    assert first.returncode == 0, first.stderr  # also: a deploy with few releases must not report failure
+    assert not any("pg_dump" in line for line in log(vm))
+    second = run(vm, "deploy", str(two))
+    assert second.returncode == 0, second.stderr
+    calls = log(vm)
+    dump = next(i for i, line in enumerate(calls) if "pg_dump" in line)
+    up = [i for i, line in enumerate(calls) if " up -d" in line]
+    assert dump < up[-1] and dump > up[0]  # dumped after the first release started, before the second one did
+    assert len(list((vm / "backups").glob("*.dump"))) == 1
+
+
+def test_a_deploy_stops_when_the_backup_fails(vm: Path) -> None:
+    run(vm, "deploy", str(release(vm, "one")))
+    before = [line for line in log(vm) if " up -d" in line]
+    result = run(vm, "deploy", str(release(vm, "two")), FAIL_DUMP="1")
+    assert result.returncode == 1 and "not deploying without a backup" in result.stderr
+    assert [line for line in log(vm) if " up -d" in line] == before  # nothing new was started
+    assert list((vm / "backups").glob("*")) == []  # no half-written files left behind
+    assert run(vm, "status").stdout.count(str(vm / "releases" / "one")) >= 1  # still on the first release
+
+
+def test_backup_writes_private_files_and_keeps_the_last_seven(vm: Path) -> None:
+    run(vm, "deploy", str(release(vm, "one")))
+    backups = vm / "backups"
+    backups.mkdir()
+    for day in range(1, 10):  # nine older backups
+        for suffix in (".dump", ".appdata.tar"):
+            (backups / f"retriv-2026010{day}T000000Z{suffix}").write_text("old")
+    result = run(vm, "backup")
+    assert result.returncode == 0, result.stderr
+    dumps = sorted(backups.glob("*.dump"))
+    assert len(dumps) == 7 and len(list(backups.glob("*.appdata.tar"))) == 7
+    assert "retriv-20260101T000000Z.dump" not in {d.name for d in dumps}  # the oldest went first
+    newest = dumps[-1]
+    assert newest.read_text().strip() == "DUMPDATA"
+    assert newest.with_suffix(".appdata.tar").read_text().strip() == "TARDATA"
+    for path in (newest, newest.with_suffix(".appdata.tar")):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(backups.stat().st_mode) == 0o700
+
+
+def test_backup_with_nothing_deployed_says_so(vm: Path) -> None:
+    result = run(vm, "backup")
+    assert result.returncode == 1 and "nothing is deployed" in result.stderr
+
+
+def test_restore_needs_explicit_confirmation_and_puts_back_both_parts(vm: Path) -> None:
+    run(vm, "deploy", str(release(vm, "one")))
+    run(vm, "backup")
+    name = next((vm / "backups").glob("*.dump")).name
+    assert run(vm, "restore", name).returncode == 2  # no --yes: refuses
+    assert not any("restored-" in line for line in log(vm))
+    result = run(vm, "restore", name, "--yes")
+    assert result.returncode == 0, result.stderr
+    calls = log(vm)
+    assert "restored-dump:DUMPDATA" in calls and "restored-files:TARDATA" in calls
+    stop = next(i for i, line in enumerate(calls) if " stop api worker" in line)
+    assert stop < calls.index("restored-dump:DUMPDATA")  # the API and worker are stopped while data is replaced
+
+
+def test_restore_refuses_a_backup_with_a_missing_half(vm: Path) -> None:
+    run(vm, "deploy", str(release(vm, "one")))
+    (vm / "backups").mkdir()
+    (vm / "backups" / "retriv-x.dump").write_text("d")
+    result = run(vm, "restore", "retriv-x", "--yes")
+    assert result.returncode == 1 and "need both" in result.stderr
