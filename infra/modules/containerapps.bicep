@@ -1,5 +1,5 @@
 // The environment and the three apps. Revisions are kept side by side ("Multiple" mode), so a rollback is
-// moving traffic back to the previous revision (.github/workflows/rollback.yml), not redeploying.
+// moving traffic back to the previous revision (scripts/rollback.py), not redeploying.
 param prefix string
 param location string
 param logCustomerId string

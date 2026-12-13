@@ -41,8 +41,8 @@ Nothing about your Azure subscription, machine or people is written into the rep
 | Playwright deploy | `DEPLOY_FOLDER` (default `retriv`), `COMPOSE_PROJECT_NAME` (default `retriv`) | Folder in your home on the VM, and the Compose project name |
 | Playwright deploy | `DEPLOY_ADMIN_EMAIL` (default `admin@example.com`), `ANTHROPIC_API_KEY` (optional) | The first admin's address; a real model key (otherwise the stand-in is used) |
 | Playwright remote checks | `REMOTE_URL`, `REMOTE_ADMIN_EMAIL`, `REMOTE_ADMIN_PASSWORD` | The address to check and an admin to sign in with |
-| GitHub environment `vm` (variables) | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `AZURE_VM_NAME` | The pipeline's Azure identity and target |
-| GitHub environment `vm` (variables) | `VM_HOME`, `VM_USER`, `VM_FOLDER` | Where the folder is on the VM and who owns it (see "The home folder") |
+| GitHub environment `production` (variables) | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `AZURE_VM_NAME` | The pipeline's Azure identity and target |
+| GitHub environment `production` (variables) | `VM_HOME`, `VM_USER`, `VM_FOLDER` | Where the folder is on the VM and who owns it (see "The home folder") |
 | `.env` on the VM | `COMPOSE_PROJECT_NAME`, `ALLOWED_HOSTS`, `SITE_ADDRESS`, `WEB_PORT`, ... | See `deploy/vm/.env.example` |
 
 The images are pushed to `ghcr.io/<repository owner>/retriv-api` and `retriv-web`; the owner is taken from the repository.
@@ -89,7 +89,7 @@ subscription to run step 2).
 
 1. **First run from a laptop** with the Playwright command above. It creates `~/<username>/.env`, which holds
    the secrets and stays on the VM.
-2. **Azure: an identity for the pipeline, trusted only for this repo's `vm` environment, allowed on this one VM.**
+2. **Azure: an identity for the pipeline, trusted only for this repo's `production` environment, allowed on this one VM.**
 
    ```bash
    APP_ID=$(az ad app create --display-name retriv-github-deploy --query appId -o tsv)
@@ -98,7 +98,7 @@ subscription to run step 2).
    az ad app federated-credential create --id "$APP_ID" --parameters '{
      "name": "retriv-vm",
      "issuer": "https://token.actions.githubusercontent.com",
-     "subject": "repo:<owner>/<repo>:environment:vm",
+     "subject": "repo:<owner>/<repo>:environment:production",
      "audiences": ["api://AzureADTokenExchange"]}'
 
    az role assignment create --assignee "$APP_ID" --role "Virtual Machine Administrator Login" \
@@ -107,14 +107,14 @@ subscription to run step 2).
 
    No password or key is created. Each run gets a short-lived token that Azure accepts only for this repository and
    environment. Keep the role scoped to the VM; do not use a wider one.
-3. **GitHub: the environment `vm` and its variables** (the IDs are not secret, so they are variables):
+3. **GitHub: the environment `production` and its variables** (the IDs are not secret, so they are variables):
 
    ```bash
-   gh variable set AZURE_CLIENT_ID --env vm --body "$APP_ID"
-   gh variable set AZURE_TENANT_ID --env vm --body "$(az account show --query tenantId -o tsv)"
-   gh variable set AZURE_SUBSCRIPTION_ID --env vm --body "$(az account show --query id -o tsv)"
-   gh variable set AZURE_RESOURCE_GROUP --env vm --body <resource-group>
-   gh variable set AZURE_VM_NAME --env vm --body <vm-name>
+   gh variable set AZURE_CLIENT_ID --env production --body "$APP_ID"
+   gh variable set AZURE_TENANT_ID --env production --body "$(az account show --query tenantId -o tsv)"
+   gh variable set AZURE_SUBSCRIPTION_ID --env production --body "$(az account show --query id -o tsv)"
+   gh variable set AZURE_RESOURCE_GROUP --env production --body <resource-group>
+   gh variable set AZURE_VM_NAME --env production --body <vm-name>
    ```
 
 Until steps 2 and 3 are done the workflow builds and scans the images, then fails at the Azure sign-in and changes
@@ -122,12 +122,12 @@ nothing on the VM.
 
 **The home folder.** The pipeline signs in to the VM as its own identity, so its `~` is not the home folder the
 Playwright set-up used (where `.env`, the releases and the backups already are). The workflow therefore uses the
-folder's absolute path and runs every command as the user who owns it. Set these three variables on the `vm` environment:
+folder's absolute path and runs every command as the user who owns it. Set these three variables on the `production` environment:
 
 ```bash
-gh variable set VM_HOME --env vm --body /home/<username>    # absolute home of the user the Playwright set-up signed in as
-gh variable set VM_USER --env vm --body <username>          # the same user: the pipeline runs `sudo -u <username> ...`
-gh variable set VM_FOLDER --env vm --body <folder>          # the folder under it (default: retriv)
+gh variable set VM_HOME --env production --body /home/<username>    # absolute home of the user the Playwright set-up signed in as
+gh variable set VM_USER --env production --body <username>          # the same user: the pipeline runs `sudo -u <username> ...`
+gh variable set VM_FOLDER --env production --body <folder>          # the folder under it (default: retriv)
 ```
 
 The pipeline's identity needs `sudo` on the VM (the *Virtual Machine Administrator Login* role gives it). If the
@@ -189,13 +189,13 @@ ls -l ~/<folder>/backups                          # retriv-<UTC time>.dump  and 
 
 | Secret or value | Where it lives | Why |
 | --- | --- | --- |
-| Azure client, tenant, subscription IDs, resource group, VM name | GitHub environment **variables** (`vm`) | Not secret; useless without GitHub's one-time token |
+| Azure client, tenant, subscription IDs, resource group, VM name | GitHub environment **variables** (`production`) | Not secret; useless without GitHub's one-time token |
 | Registry pull token | GitHub's automatic `GITHUB_TOKEN`, valid for the run only | Nothing to store |
 | `SECRET_KEY`, `TOTP_ENCRYPTION_KEY`, `POSTGRES_PASSWORD` | `~/<username>/.env` on the VM (mode 600), generated once | Never pass through GitHub |
 | `ANTHROPIC_API_KEY` (optional) | On the VM in `.env`, or as a GitHub environment **secret** if you want it rotated from GitHub | A real key: never in the repository or in chat |
 | `POSTHOG_KEY`, `POSTHOG_HOST`, `POSTHOG_ORIGINS`, `ORGANISATION_NAME`, `COOKIE_POLICY_CONTACT` | `.env` on the VM | Public project settings, not secrets |
 
-To manage the Claude key from GitHub: `gh secret set ANTHROPIC_API_KEY --env vm` (it prompts for the value), and
+To manage the Claude key from GitHub: `gh secret set ANTHROPIC_API_KEY --env production` (it prompts for the value), and
 extend the deploy step to write it into the VM's `.env` through standard input so it never appears in a log.
 
 ## Reaching it

@@ -27,7 +27,7 @@ Nothing severe (no default password, no secret in git, no exposed port) was foun
 | L2 | Low | CI has no `permissions:` block; third-party actions and scanner image pinned by mutable tag | Confirmed |
 | L3 | Low | Secret scanning only runs after the push; no pre-commit hook; local `.env` is mode 644 | Confirmed |
 | L4 | Low | Repo names the target: resource group, VM name, VM public IP, owner, example admin email | Confirmed |
-| L5 | Low | `deploy.yml` puts step outputs straight into shell text (template injection pattern) | Confirmed |
+| L5 | Low | `deploy.yml` puts step outputs straight into shell text (template injection pattern). **FIXED:** the workflow was removed | Confirmed |
 | L6 | Low | `docs/security.md` does not describe the VM deployment's real gaps | Confirmed |
 | L7 | Low | Local `docker-compose.yml` publishes the API and web on all interfaces | Confirmed |
 | S1 | Suggestion | `DEV_LOGIN` setting is dead code | Confirmed |
@@ -110,13 +110,13 @@ None found.
 - **Status:** OPEN.
 
 ### L4. Repository names its own target
-- **Where:** [web/e2e-deploy/vm.ts:5-7](../../web/e2e-deploy/vm.ts#L5) (resource group, VM name, folder), [deploy/vm/.env.example:5,8](../../deploy/vm/.env.example#L5) (VM public IP embedded in the `sslip.io` hostname), [docs/vm-deploy.md:66-69](../../docs/vm-deploy.md#L66) (GitHub owner/repo, resource group), [web/e2e-deploy/deploy.spec.ts:11](../../web/e2e-deploy/deploy.spec.ts#L11) (a personal default admin email)
+- **Where:** [web/e2e-deploy/vm.ts:5-7](../../web/e2e-deploy/vm.ts#L5) (resource group, VM name, folder), [deploy/vm/.env.example:5,8](../../deploy/vm/.env.example#L5) (VM public IP embedded in the `sslip.io` hostname), [docs/deployment.md:66-69](../../docs/deployment.md#L66) (GitHub owner/repo, resource group), [web/e2e-deploy/deploy.spec.ts:11](../../web/e2e-deploy/deploy.spec.ts#L11) (a personal default admin email)
 - **Risk/Impact:** If the repository is visible beyond the team (visibility Unverified), it hands out a live address and the admin account name to attack.
 - **Fix:** Move these to repository variables or a git-ignored local file; use a neutral example hostname.
 - **Verify:** a search of tracked files for the resource group, VM name, folder name, public IP and personal email returns nothing (the audit files themselves use placeholders).
 - **Status:** **FIXED** by commit 5df8c4c, "Make the VM deployment files and docs generic: no personal, machine or company names in the repository". The resource group and VM name must now be supplied (`DEPLOY_RESOURCE_GROUP`, `DEPLOY_VM_NAME`, GitHub variables), the folder and project default to `retriv`, the example hostname is `example.com`, and the docs use placeholders.
 
-### L5. Template injection pattern in `deploy.yml`
+### L5. Template injection pattern in `deploy.yml` (workflow since removed)
 - **Where:** [.github/workflows/deploy.yml:76](../../.github/workflows/deploy.yml#L76), [:148-149](../../.github/workflows/deploy.yml#L148) (`${{ steps.*.outputs.* }}` inside `run:`)
 - **Risk/Impact:** Values come from `az` queries (registry name, image digest), not from users, so exploitation is unlikely, but the pattern is what zizmor flags and it breaks if a value ever contains shell characters.
 - **Fix:** Pass them through `env:` and use `"$VAR"`.

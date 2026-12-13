@@ -1,4 +1,8 @@
-# Running Retriv on Azure
+# Running Retriv on Azure (Container Apps templates)
+
+> **Status:** these templates and the scripts around them are not wired to any pipeline in this repository, and nothing
+> here has run on Azure. The deployment that is in use is the single `production` environment on a VM:
+> see [deployment.md](deployment.md). This page is the design for moving to Container Apps later.
 
 This page explains what runs where, how to set it up once, and what the pipeline does after that. Read
 [runbook.md](runbook.md) for day-to-day operation (deploy, roll back, restore, alerts).
@@ -79,11 +83,9 @@ safety settings are off.
 
 ## Releasing
 
-- **Staging:** every merge to `main` that passes CI deploys automatically.
-- **Production:** push a tag such as `v1.0.0` on a commit that has already been deployed to staging. A reviewer
-  approves the `production` environment, and the pipeline deploys the exact image digests staging ran. A commit
-  that was never built is refused.
-- **Rollback:** Actions, **rollback**, choose the environment. Traffic moves to the previous revision at once.
+There is no pipeline for these templates yet. When one is added it would follow the shape of the VM pipeline in
+[deployment.md](deployment.md): CI builds and scans the images, an OIDC sign-in with no stored secret deploys the exact
+digests, a failed health check leaves the previous revision serving, and `scripts/rollback.py` moves traffic back.
 
 ## Try the Azure pieces on your machine
 

@@ -1,30 +1,30 @@
 # Runbook
 
 For whoever is on call. Setup is in [azure.md](azure.md); this page is what to do when something needs doing or
-goes wrong. Resource names follow `retriv-<staging|prod>-<piece>`; the apps are `-api`, `-worker` and `-web`.
+goes wrong. The Azure sections below describe the Container Apps design (names `retriv-<env>-<piece>`); the VM equivalents are in [deployment.md](deployment.md).
 
 Never put question, answer or document text into a ticket, a chat or a log line when investigating. The app never
 logs it, and the traces carry only counts, durations, model names and error types.
 
 ## Deploy
 
-- **Staging** deploys by itself when a change merges to `main` and CI (including the evals job) is green.
-- **Production:** make sure the commit is already on staging and looks right, then push a tag:
-  `git tag v1.2.3 <commit> && git push origin v1.2.3`. A reviewer approves the `production` environment in
-  the Actions run. The pipeline deploys the exact image digests staging ran and smoke-tests the site.
-- A deployment that fails its smoke test leaves the previous revision serving (new revisions only get traffic
-  once healthy). Read the failed step, fix forward, or roll back (below).
+The live deployment is the `production` environment on the VM, described in [deployment.md](deployment.md).
+
+- A change that merges to `main` and passes CI (including the evals job) is built into images, scanned, and deployed
+  by the `deploy-vm` workflow once the `production` environment approves it (if a required reviewer is set).
+- A deployment that fails its health check leaves the previous release running: `retriv.sh` starts it again.
 - Database changes are **forward-only and additive**: a new release must work with the previous release's
   code, so a rollback never needs a database rollback. A change that removes or renames something is done in
   two releases (add the new, ship, then remove the old).
 
 ## Roll back
 
-Actions, **rollback**, choose the environment, Run. It moves API and web traffic to the previous revision and
-switches the worker back, then checks the site. It takes under a minute and rebuilds nothing. If there is no
-earlier revision it stops and changes nothing.
+Actions, **deploy-vm**, Run workflow, choose `rollback`; or on the VM `retriv.sh rollback`. It starts the previous
+release's images again (they are still on the machine), so nothing is pulled or rebuilt. If there is no earlier
+release it stops and changes nothing.
 
-Rolling back does not undo data: documents uploaded and answers given during the bad release stay.
+Rolling back does not undo data: documents uploaded and answers given during the bad release stay. Restoring data
+is a separate step (below and `retriv.sh restore`).
 
 ## Restore
 
@@ -39,7 +39,7 @@ Rolling back does not undo data: documents uploaded and answers given during the
 
 ### Restore on the shared VM (Docker Compose deployment)
 
-Backups are made by `retriv.sh` on the VM, not by Azure: see "Backups and restore" in [vm-deploy.md](vm-deploy.md).
+Backups are made by `retriv.sh` on the VM, not by Azure: see "Backups and restore" in [deployment.md](deployment.md).
 
 1. List what there is: `ls -l ~/<folder>/backups`. A backup is a pair, `retriv-<time>.dump` (database) and
    `retriv-<time>.appdata.tar` (uploaded files and search index). Pick the newest one from before the problem.

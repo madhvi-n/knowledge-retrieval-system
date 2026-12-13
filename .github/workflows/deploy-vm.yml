@@ -6,7 +6,7 @@ name: deploy-vm
 #   2. deploy - sign in to Azure with OIDC (no stored cloud secret), reach the VM with `az ssh vm`, hand it the
 #               digests, and let retriv.sh pull them, start them, wait for health and go back on failure.
 # It runs by itself after CI passes on main, or by hand (action: deploy or rollback). It only ever touches the
-# VM_FOLDER folder and the Retriv Compose project on the VM. Setup: docs/vm-deploy.md.
+# VM_FOLDER folder and the Retriv Compose project on the VM. Setup: docs/deployment.md.
 on:
   workflow_run:
     workflows: [ci]
@@ -28,7 +28,7 @@ concurrency:
 
 # Where Retriv lives on the VM: <VM_HOME>/<VM_FOLDER>, owned by VM_USER. The pipeline signs in as its own identity, whose
 # home folder is NOT the one the first-time (Playwright) set-up used, so the folder is named by its absolute path and the
-# commands run as the user who owns it. Set these as GitHub environment variables on `vm` (see docs/vm-deploy.md):
+# commands run as the user who owns it. Set these as GitHub environment variables on `production` (see docs/deployment.md):
 #   VM_HOME    absolute home of the folder's owner, for example /home/alice  (empty: the pipeline's own $HOME)
 #   VM_USER    that owner, for example alice (empty: run as the pipeline's own user)
 #   VM_FOLDER  folder name under VM_HOME (default retriv)
@@ -130,7 +130,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
-    environment: vm
+    environment: production
     permissions:
       id-token: write # the OIDC token Azure exchanges for access
       contents: read
@@ -192,7 +192,7 @@ jobs:
   rollback:
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: vm
+    environment: production
     permissions:
       id-token: write
       contents: read
