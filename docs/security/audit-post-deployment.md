@@ -9,6 +9,7 @@
 **Confidence legend:** **Confirmed** = read directly in the code or config. **Plausible** = follows from what was read, but depends on something not visible (live settings, VM setup). **Unverified** = could not be checked from the files.
 **Status legend:** **OPEN** = still true in the working tree. **FIXED** = already corrected. **Documented** = already listed as a known gap but still open.
 **ID legend:** P = found about running and keeping the system. Cross-references use IDs from the other two files (M = pre, D = during).
+**Status update (2026-12-13):** findings fixed since the audit say **FIXED** and name the commit; anything not mentioned is still OPEN. File and line references in **Where** describe the audited commit (`ada59a7`) and have moved.
 
 Plainly: **there is no backup of any kind for the data on the VM (P1)**, and the deployment currently answers with an offline stand-in model that looks like a real one (P4). Nothing in this file is an exposed port or a default password.
 
@@ -37,7 +38,7 @@ Plainly: **there is no backup of any kind for the data on the VM (P1)**, and the
 - **Impact:** Permanent loss of all documents and accounts; the audit trail disappears with the database. Retention: none. A restore has never been tried. Note the pair must be restored together: a database without `appdata` leaves documents that cannot be reprocessed.
 - **Fix:** Nightly `pg_dump -Fc` plus a tar of `appdata`, copied off the VM to storage with soft delete and immutability (for example Azure Blob), keep 14 daily and 8 weekly; take one before every deploy (D4); keep a sealed copy of `.env` secrets in Key Vault; enable Azure VM backup as a second layer; run a restore drill into a scratch Compose project and record the date.
 - **Verify:** Delete the scratch project's volumes, restore from last night's files, sign in, open a document, ask a question. Alert if the newest backup is older than 26 hours.
-- **Status:** OPEN.
+- **Status:** **FIXED** by commit 42c91c3, "retriv.sh: add backup and restore commands and take a backup before every deploy after the first". `retriv.sh backup` and `restore` (database and `appdata` together, mode 600, newest 7 kept, one before every deploy after the first); steps and a suggested daily cron line (not installed) in `docs/vm-deploy.md` and `docs/runbook.md`. Not done: copying backups off the VM, a recorded restore drill, an alert on a stale backup, Azure VM backup.
 
 ## Medium
 
@@ -62,7 +63,7 @@ Plainly: **there is no backup of any kind for the data on the VM (P1)**, and the
 - **Impact:** People may rely on extractive snippets as if a model had reasoned over the documents; a later switch to Claude changes behaviour and cost without any record of which provider produced which answer.
 - **Fix:** Refuse `fake` when `APP_ENV=production` unless `ALLOW_FAKE_MODEL=true`; show a visible banner and mark such answers in the response; store the provider name on usage events.
 - **Verify:** Start with `APP_ENV=production ANSWER_PROVIDER=fake`: the API refuses, or every answer carries the banner.
-- **Status:** OPEN.
+- **Status:** **FIXED** by commit 55c0c5e, "Tell users when a production deployment answers with the built-in stand-in instead of a real model". `/api/public-config` returns `stand_in_model: true` when `APP_ENV=production` and the answer provider is `fake`, and the web app shows a persistent notice. Not done: refusing `fake` in production unless allowed, marking each answer, storing the provider on usage events.
 
 ### P5. No monitoring, alerting or disk management on the VM
 - **Where:** telemetry is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([core/telemetry.py:59-62](../../core/telemetry.py#L59)) and it is not in [deploy/vm/.env.example](../../deploy/vm/.env.example); alerts in [docs/runbook.md:44-72](../../docs/runbook.md#L44) exist only in the Bicep template; `restart: unless-stopped` on every service ([docker-compose.yml](../../deploy/vm/docker-compose.yml)); no `logging:` limits (D8); [retriv.sh:54](../../deploy/vm/retriv.sh#L54) prunes release folders but never images or build cache
@@ -122,7 +123,7 @@ Plainly: **there is no backup of any kind for the data on the VM (P1)**, and the
 - **Status:** OPEN.
 
 ### P12. Ownership and lifecycle
-- **Where:** project and folder named after one person ([web/e2e-deploy/vm.ts:7-8](../../web/e2e-deploy/vm.ts#L7)); "Who to ask" table empty ([docs/runbook.md:83-94](../../docs/runbook.md#L83)); VM is `<vm-name>` ([vm.ts:5-6](../../web/e2e-deploy/vm.ts#L5)); hostname built from the VM's public IP ([deploy/vm/.env.example:5,8](../../deploy/vm/.env.example#L5))
+- **Where:** project and folder named after one person and a hard-coded VM name (`web/e2e-deploy/vm.ts`, since made generic by commit 5df8c4c); "Who to ask" table empty ([docs/runbook.md:83-94](../../docs/runbook.md#L83)); a hostname built from the VM's public IP in `deploy/vm/.env.example` (since replaced by an example name)
 - **Risk/Impact:** One person owns the data, the keys and the pipeline; a training VM may be deallocated or reimaged (Unverified), and a changed public IP breaks the `sslip.io` name and the certificate (Plausible, only if the address is dynamic). When that person is away, nobody can rotate a key or restore anything.
 - **Fix:** Name an owner and a deputy in the runbook; move the deployment under a team name and a reserved (static) address, or a VM meant to persist; decide who approves production use of real documents.
 - **Verify:** Someone other than the author completes the restore drill (P1) and a key rotation (P8) from the runbook alone.

@@ -9,6 +9,7 @@
 **Confidence legend:** **Confirmed** = read directly in the code or config (or reproduced, where stated). **Plausible** = follows from what was read, but depends on something not visible (repo visibility, environment rules, VM setup). **Unverified** = could not be checked from the files.
 **Status legend:** **OPEN** = still true in the working tree. **FIXED** = already corrected. **Documented** = already listed as a known gap but still open.
 **ID legend:** D = found while shipping and configuring.
+**Status update (2026-12-13):** findings fixed since the audit say **FIXED** and name the commit; anything not mentioned is still OPEN. File and line references in **Where** describe the audited commit (`ada59a7`) and have moved.
 
 The Playwright path has run end to end against the VM; the GitHub Actions path (`deploy-vm.yml` + `retriv.sh`) and the whole Bicep/Container Apps path (`infra/`, `deploy.yml`, `rollback.yml`) have never run ([docs/vm-deploy.md:12](../../docs/vm-deploy.md#L12), [README](../../README.md) milestone 10). Findings about those paths are read from code only.
 
@@ -41,17 +42,17 @@ Nothing is published beyond the VM's loopback by default ([deploy/vm/docker-comp
 - **Impact:** Arbitrary code as `docker build` and `docker compose` with `sudo` on the shared VM (D2): full access to Retriv's data and the VM's other containers, volumes and secrets. Likelihood depends on repository visibility and fork-PR settings (Unverified); the impact is why this is High.
 - **Fix:** Add to the job `if:` `github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository`; restrict dispatch with `github.ref == 'refs/heads/main'`; in the first step, `git merge-base --is-ancestor "$SHA" origin/main`; require reviewers on the `vm` environment and limit it to `main` in the environment's branch rules.
 - **Verify:** Run `zizmor` (`dangerous-triggers`) and `actionlint`; open a test PR from a fork branch named `main` and confirm no deploy job starts.
-- **Status:** OPEN.
+- **Status:** **FIXED** by commit fb5b44e, "Deploy workflow: only deploy pushes to this repository's main, and only the commit that was built". The build job now needs a `push` run from this repository on `main` (or a manual dispatch on `refs/heads/main`), checks the commit is on `origin/main`, and the deploy job checks it checked out exactly the built sha. Still to do, in GitHub settings rather than code: required reviewers and a `main`-only branch rule on the `vm` environment.
 
 ## Medium
 
 ### D2. The deploy identity is root on a shared VM
 - **Where:** [deploy-vm.yml:53](../../.github/workflows/deploy-vm.yml#L53) (`--local-user "${VM_USER:-azureuser}"`), [deploy/vm/retriv.sh:22](../../deploy/vm/retriv.sh#L22) (every Docker call through `sudo`), [docs/vm-deploy.md:64-67](../../docs/vm-deploy.md#L64) (reuse another app's Entra app registration; role *Virtual Machine Administrator Login* = sudo), [web/e2e-deploy/vm.ts:15-18](../../web/e2e-deploy/vm.ts#L15) (Playwright signs in as the person, no `--local-user`)
-- **Attack/Risk:** Whoever controls this repo's pipeline gets root on a machine that also runs another team's app. Sharing the Entra app registration with that other app also shares the credential blast radius both ways. The pipeline uses a shared local account (`azureuser`) while Playwright uses the developer's Entra login, so the two paths very likely have different home directories: the `.env` Playwright creates under its `~/retriv` would not exist for the pipeline's (`retriv.sh` stops with "no .env", which fails safe). Never run, so Plausible.
+- **Attack/Risk:** Whoever controls this repo's pipeline gets root on a machine that also runs another team's app. Sharing the Entra app registration with that other app also shares the credential blast radius both ways. The pipeline uses a shared local account (`azureuser`) while Playwright uses the developer's Entra login, so the two paths very likely have different home directories: the `.env` Playwright creates under its own `~/<folder>` would not exist for the pipeline's (`retriv.sh` stops with "no .env", which fails safe). Never run, so Plausible.
 - **Impact:** Pipeline compromise equals VM compromise; accidental cross-effects between the two apps.
 - **Fix:** A dedicated Entra app (federated subject pinned to `repo:...:environment:vm`), a dedicated Linux user whose sudo is limited to `retriv.sh`, one folder and one owner for both deploy paths.
 - **Verify:** `az role assignment list --assignee <client-id>` shows only the VM-scoped role; `sudo -l` for the deploy user lists only `retriv.sh`.
-- **Status:** OPEN.
+- **Status:** OPEN. The different-home-folder part is addressed by commit ace30d1, "deploy-vm workflow: use the VM folder's absolute path (VM_HOME) and run retriv.sh as its owner (VM_USER)" (one folder, run as its owner); the dedicated Entra app and the limited sudo are not done.
 
 ### D3. The client address is lost or forgeable
 - **Where:** [docker-compose.yml:29](../../deploy/vm/docker-compose.yml#L29) (`--proxy-headers --forwarded-allow-ips='*'`), [web/nginx.conf:10-17](../../web/nginx.conf#L10) (sets `Host` and `X-Forwarded-Proto` only), [api/deps.py:38-39](../../api/deps.py#L38) (`client_ip`), uses in [api/routes/auth.py:60-63](../../api/routes/auth.py#L60) (login limit), audit rows and session list. Uvicorn 0.56 with `*` trusts the first `X-Forwarded-For` entry (`.venv/.../uvicorn/middleware/proxy_headers.py`, `get_trusted_client_address`).
@@ -59,7 +60,7 @@ Nothing is published beyond the VM's loopback by default ([deploy/vm/docker-comp
 - **Impact:** Login-throttling bypass; audit and session IP data untrustworthy; shared-bucket lockout of all users.
 - **Fix:** In nginx `proxy_set_header X-Forwarded-For $remote_addr;` (overwrite) and, when behind Caddy, `real_ip`; set uvicorn `--forwarded-allow-ips` to the web container's address range instead of `*`.
 - **Verify:** `curl -H 'X-Forwarded-For: 1.2.3.4' .../api/auth/login` then read the audit row: the IP must not be 1.2.3.4.
-- **Status:** OPEN.
+- **Status:** **FIXED** by commit 78beb41, "nginx: pass the real client address and scheme to the API, and accept uploads up to the app's limit". nginx overwrites `X-Forwarded-For` with the address it saw and believes `X-Forwarded-*` only from `TRUSTED_PROXY`; uvicorn trusts `FORWARDED_ALLOW_IPS` (default: Docker's private ranges) instead of `*`. Covered by `tests/unit/test_deploy_config.py` and checked against a running nginx.
 
 ### D4. Migrations run on every deploy with nothing to go back to
 - **Where:** [docker-compose.yml:29](../../deploy/vm/docker-compose.yml#L29) (`python -m db.migrate && uvicorn ...`), [retriv.sh:41](../../deploy/vm/retriv.sh#L41) (`up -d --build`), [docs/vm-deploy.md:34,58](../../docs/vm-deploy.md#L34) (rollback is code only, "migrations are additive")
@@ -67,7 +68,7 @@ Nothing is published beyond the VM's loopback by default ([deploy/vm/docker-comp
 - **Impact:** A bad release can corrupt or lock the only copy of the data.
 - **Fix:** In `retriv.sh deploy`, run `pg_dump -Fc` into `state/backups/` (keep the last N) before `up`; add a CI test that old code starts on the new schema.
 - **Verify:** After a deploy, `state/backups/` holds a dump that `pg_restore --list` accepts.
-- **Status:** OPEN.
+- **Status:** **FIXED** by commit 42c91c3, "retriv.sh: add backup and restore commands and take a backup before every deploy after the first". `retriv.sh deploy` takes a `pg_dump -Fc` and an `appdata` archive into `backups/` (not `state/backups/`) before every deploy that follows a previous release, and refuses to deploy if that fails. Not done: the CI test that old code starts on the new schema.
 
 ### D5. `retriv.sh` reports failure after a successful deploy
 - **Where:** [retriv.sh:10](../../deploy/vm/retriv.sh#L10) (`set -euo pipefail`), [:54](../../deploy/vm/retriv.sh#L54) (`ls ... | tail -n +6 | grep -vxF ... | xargs -r rm -rf`)
@@ -75,14 +76,14 @@ Nothing is published beyond the VM's loopback by default ([deploy/vm/docker-comp
 - **Impact:** The first five deploys look failed; people learn to ignore a red deploy, which hides real failures.
 - **Fix:** Append `|| true` to that pipeline (or wrap in `{ ...; } || true`).
 - **Verify:** Run `retriv.sh deploy` against a VM (or a stub `docker`) with two release folders: exit 0 and "deployed" printed.
-- **Status:** OPEN.
+- **Status:** **FIXED** by commit 1f88883, "Deploy to the VM from container images built in CI: push API and web images to GHCR, pull them by digest over an Azure OIDC sign-in; deploy.yml now manual only". (found already corrected in the tree: the trimming pipeline ends in `|| true`; a test in `tests/unit/test_retriv_script.py` runs deploys with one and two releases and expects exit 0).
 
 ### D6. nginx refuses uploads larger than 1 MB
 - **Where:** [web/nginx.conf:10-17](../../web/nginx.conf#L10) (no `client_max_body_size`; nginx default is 1 MB); promise in [api/config.py:54-55](../../api/config.py#L54) (25 MB per file, 20 files per upload) and [api/routes/documents.py:156](../../api/routes/documents.py#L156)
 - **Risk/Impact:** Real documents fail with a 413 from nginx before the API sees them. The deploy test passed because its test file is tiny. This is an availability defect, not an attack. When fixed, a request may carry 20 x 25 MB, so the limit also needs thought.
 - **Fix:** `client_max_body_size 30m;` on `/api/documents` locations (or the product limit times files), with matching API limits.
 - **Verify:** Upload a 10 MB PDF through the tunnel.
-- **Status:** OPEN.
+- **Status:** **FIXED** by commit 78beb41, "nginx: pass the real client address and scheme to the API, and accept uploads up to the app's limit". `client_max_body_size 520m` (20 files x 25 MB plus form overhead); a test compares it with the app's `max_upload_mb * max_files_per_upload`. The optional Caddy profile sets no body limit.
 
 ### D7. Redis and Postgres hardening
 - **Where:** [docker-compose.yml:53-65](../../deploy/vm/docker-compose.yml#L53) (`redis:7` with no password, `postgres:16` with `POSTGRES_USER: retriv`, which the image makes a superuser); single default network shared by web, api, worker, postgres and redis; Redis use in [api/cache.py:35-53](../../api/cache.py#L35) (cached answers, full text) and [api/ratelimit.py:35-51](../../api/ratelimit.py#L35)
@@ -90,7 +91,7 @@ Nothing is published beyond the VM's loopback by default ([deploy/vm/docker-comp
 - **Impact:** Lateral movement from the most exposed container to all data; cache poisoning.
 - **Fix:** `redis-server --requirepass` from `.env` and `REDIS_URL` with it; put Postgres and Redis on an `internal: true` network joined only by api and worker; create a non-superuser runtime role; add `--save "" --appendonly no` to Redis unless persistence is wanted.
 - **Verify:** `docker compose exec web nc -z redis 6379` fails; `redis-cli ping` without the password returns `NOAUTH`.
-- **Status:** OPEN.
+- **Status:** **FIXED** by commit f20b1ca, "Harden the VM Compose stack and add a readiness check that tests the database and Redis". Redis requires `REDIS_PASSWORD` and keeps nothing on disk; Postgres and Redis are on an internal network joined only by api and worker (verified: the web container cannot resolve or reach them). Not done: a non-superuser runtime database role.
 
 ### D8. No container hardening, limits or log rotation
 - **Where:** [docker-compose.yml:20-65](../../deploy/vm/docker-compose.yml#L20): no `mem_limit`/`cpus`/`pids_limit`, no `read_only`, `cap_drop`, `security_opt: no-new-privileges`, no `user:` for web/postgres/redis, no `logging:` options. Good: the API image runs as a non-root `app` user ([Dockerfile:22-23](../../Dockerfile#L22)).
@@ -98,7 +99,7 @@ Nothing is published beyond the VM's loopback by default ([deploy/vm/docker-comp
 - **Impact:** Noisy-neighbour outage on a shared host; disk filled by logs.
 - **Fix:** Per-service limits; `cap_drop: [ALL]` plus `no-new-privileges` on api, worker, web; `read_only: true` with tmpfs where possible; `logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}`.
 - **Verify:** `docker inspect` shows memory limits and cap drops; `docker stats` stays within bounds under a large upload.
-- **Status:** OPEN.
+- **Status:** **FIXED** by commit f20b1ca, "Harden the VM Compose stack and add a readiness check that tests the database and Redis". Every service drops all capabilities (adding back only what each image needs), sets `no-new-privileges`, `mem_limit`/`cpus` and `json-file` logs (10m x 5); api, worker, web, Postgres and Redis run read-only with tmpfs for scratch space. Verified by running the stack and ingesting a document. Not done: `pids_limit`, a `user:` for web, Postgres and Redis (their entrypoints need to start as root), read-only Caddy.
 
 ### D9. Images are built on the VM from floating tags
 - **Where:** [retriv.sh:41](../../deploy/vm/retriv.sh#L41) (`up -d --build`, no `--pull`); [docker-compose.yml:14,54,63](../../deploy/vm/docker-compose.yml#L14) (`caddy:2`, `postgres:16`, `redis:7`); [Dockerfile:1,3](../../Dockerfile#L1) (`python:3.12-slim`, `apt-get upgrade`); [web/Dockerfile:1,8](../../web/Dockerfile#L1) (`node:22-alpine`, `nginx:1.27-alpine`); Trivy only scans CI's own build ([ci.yml:139-142](../../.github/workflows/ci.yml#L139)); fallback in [retriv.sh:59-61](../../deploy/vm/retriv.sh#L59)
@@ -106,7 +107,7 @@ Nothing is published beyond the VM's loopback by default ([deploy/vm/docker-comp
 - **Impact:** Unreproducible deployments; scans do not describe the running software; slow and fragile rollback.
 - **Fix:** Build once in CI, push to a registry by digest, have the VM only `docker compose pull`; pin images as `name@sha256:...` in Compose and Dockerfiles.
 - **Verify:** `docker image inspect` on the VM shows the digest CI built and Trivy scanned.
-- **Status:** OPEN (the docs state the trade-off, [docs/vm-deploy.md:33](../../docs/vm-deploy.md#L33)).
+- **Status:** OPEN. Largely addressed since the audited commit by 1f88883, "Deploy to the VM from container images built in CI ...": CI builds, scans and pushes the images and the VM pulls them by digest. Still open: base images and `postgres`, `redis` and `caddy` are not pinned by digest.
 
 ### D10. Secrets handling in the VM `.env`
 - **Where:** [retriv.sh:37-40](../../deploy/vm/retriv.sh#L37) (copies `deploy/vm/.env` to `$ROOT/.env` only if the latter is absent, then symlinks it into each release); [web/e2e-deploy/deploy.spec.ts:57-92](../../web/e2e-deploy/deploy.spec.ts#L57) (edits `deploy/vm/.env`, creates it before `chmod 600`, `.env.new` the same); [docker-compose.yml:30,49](../../deploy/vm/docker-compose.yml#L30) (`env_file` gives api and worker every variable); [:58](../../deploy/vm/docker-compose.yml#L58) (Postgres password in container env)
@@ -122,7 +123,7 @@ Nothing is published beyond the VM's loopback by default ([deploy/vm/docker-comp
 - **Impact:** Broken ingestion or answers shipped with a green deploy.
 - **Fix:** A readiness route that does `SELECT 1` and a Redis ping; `retriv.sh` also waits for the worker container; run `scripts/smoke.py` through the VM after deploy.
 - **Verify:** Stop Redis, confirm readiness fails and the deploy rolls back.
-- **Status:** OPEN.
+- **Status:** **FIXED** by commit f20b1ca, "Harden the VM Compose stack and add a readiness check that tests the database and Redis". `GET /api/health/ready` checks the database and Redis; the api container health check, `retriv.sh` (which also requires the worker to stay running) and the deploy workflow's final check use it, and `/api/health` stays cheap. Not done: running `scripts/smoke.py` through the VM after a deploy.
 
 ### D12. The Azure path (never run) has broad rights and unattended bootstrap
 - **Where:** [docs/azure.md:50-51](../../docs/azure.md#L50) (CI identity needs *Contributor* plus *User Access Administrator* on the resource group); [.github/workflows/deploy.yml:65-73](../../.github/workflows/deploy.yml#L65) (on the first push to `main`, creates all infrastructure with no what-if and no approval for staging); [infra/modules/postgres.bicep:30-33](../../infra/modules/postgres.bicep#L30) (firewall rule 0.0.0.0, "allow Azure services"; in [docs/security.md:34](../../docs/security.md#L34)); [infra/main.bicep:81](../../infra/main.bicep#L81) (the app connects as the admin login); [infra/modules/containerapps.bicep:85](../../infra/modules/containerapps.bicep#L85) (`allowInsecure: true` internal ingress); [deploy.yml:12-13](../../.github/workflows/deploy.yml#L12) also fires on every merge to `main`, next to `deploy-vm.yml`

@@ -9,6 +9,7 @@
 **Confidence legend:** **Confirmed** = read directly in the code or config. **Plausible** = follows from what was read, but depends on something not visible (settings, runtime, repo visibility). **Unverified** = could not be checked from the files.
 **Status legend:** **OPEN** = still true in the working tree. **FIXED** = already corrected. **Documented** = the project already lists it as a known gap, but it is still open.
 **ID legend:** H = high, M = medium, L = low, S = suggestion (hardening idea, no concrete weakness).
+**Status update (2026-12-13):** findings fixed since the audit say **FIXED** and name the commit; anything not mentioned is still OPEN. File and line references in **Where** describe the audited commit (`ada59a7`) and have moved.
 
 Nothing severe (no default password, no secret in git, no exposed port) was found in the code, dependencies or repository. `.env` is not tracked and was never in history (`git log --all -- .env` is empty); `web/.deploy/` (the generated admin password) is ignored and untracked. Scope limit: this was a read of security-relevant paths, not a line-by-line review of all 5,800 lines of Python; I did not run `pip-audit` or `npm audit`, so I make no claim about today's CVE state of the pinned versions.
 
@@ -109,11 +110,11 @@ None found.
 - **Status:** OPEN.
 
 ### L4. Repository names its own target
-- **Where:** [web/e2e-deploy/vm.ts:5-7](../../web/e2e-deploy/vm.ts#L5) (resource group, VM name, folder), [deploy/vm/.env.example:5,8](../../deploy/vm/.env.example#L5) (VM public IP embedded in the `sslip.io` hostname), [docs/vm-deploy.md:66-69](../../docs/vm-deploy.md#L66) (GitHub owner/repo, resource group), [web/e2e-deploy/deploy.spec.ts:11](../../web/e2e-deploy/deploy.spec.ts#L11) (default admin email `admin@example.com`)
+- **Where:** [web/e2e-deploy/vm.ts:5-7](../../web/e2e-deploy/vm.ts#L5) (resource group, VM name, folder), [deploy/vm/.env.example:5,8](../../deploy/vm/.env.example#L5) (VM public IP embedded in the `sslip.io` hostname), [docs/vm-deploy.md:66-69](../../docs/vm-deploy.md#L66) (GitHub owner/repo, resource group), [web/e2e-deploy/deploy.spec.ts:11](../../web/e2e-deploy/deploy.spec.ts#L11) (a personal default admin email)
 - **Risk/Impact:** If the repository is visible beyond the team (visibility Unverified), it hands out a live address and the admin account name to attack.
 - **Fix:** Move these to repository variables or a git-ignored local file; use a neutral example hostname.
-- **Verify:** `grep -rn "<ip-prefix>\|<resource-group-prefix>" .` returns nothing tracked.
-- **Status:** OPEN.
+- **Verify:** a search of tracked files for the resource group, VM name, folder name, public IP and personal email returns nothing (the audit files themselves use placeholders).
+- **Status:** **FIXED** by commit 5df8c4c, "Make the VM deployment files and docs generic: no personal, machine or company names in the repository". The resource group and VM name must now be supplied (`DEPLOY_RESOURCE_GROUP`, `DEPLOY_VM_NAME`, GitHub variables), the folder and project default to `retriv`, the example hostname is `example.com`, and the docs use placeholders.
 
 ### L5. Template injection pattern in `deploy.yml`
 - **Where:** [.github/workflows/deploy.yml:76](../../.github/workflows/deploy.yml#L76), [:148-149](../../.github/workflows/deploy.yml#L148) (`${{ steps.*.outputs.* }}` inside `run:`)
