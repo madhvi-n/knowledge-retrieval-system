@@ -108,9 +108,21 @@ subscription to run step 2).
 Until steps 2 and 3 are done the workflow builds and scans the images, then fails at the Azure sign-in and changes
 nothing on the VM.
 
-**Known gap before the first real run:** the pipeline logs in to the VM as its own identity, so `~` is a different
-home folder from the one the Playwright set-up used. The workflow must use the full path
-`/home/<your user>/<username>` and run as that user, and this has not been changed or tried yet.
+**The home folder.** The pipeline signs in to the VM as its own identity, so its `~` is not the home folder the
+Playwright set-up used (where `.env`, the releases and the backups already are). The workflow therefore uses the
+folder's absolute path and runs every command as the user who owns it. Set these three variables on the `vm` environment:
+
+```bash
+gh variable set VM_HOME --env vm --body /home/<username>    # absolute home of the user the Playwright set-up signed in as
+gh variable set VM_USER --env vm --body <username>          # the same user: the pipeline runs `sudo -u <username> ...`
+gh variable set VM_FOLDER --env vm --body <folder>          # the folder under it (default: retriv)
+```
+
+The pipeline's identity needs `sudo` on the VM (the *Virtual Machine Administrator Login* role gives it). If the
+pipeline and the Playwright set-up use the same Linux user, leave `VM_HOME` and `VM_USER` empty and the folder is
+`$HOME/<folder>`. Values that are not a plain path or name stop the run before anything is sent. The first real run of this
+path has not happened yet, so watch it: if the folder is not where you expect, `retriv.sh status` on the VM says
+where it is looking.
 
 ## How the containers are locked down
 

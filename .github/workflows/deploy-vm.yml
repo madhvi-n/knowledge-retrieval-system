@@ -26,8 +26,16 @@ concurrency:
   group: deploy-vm
   cancel-in-progress: false
 
+# Where Retriv lives on the VM: <VM_HOME>/<VM_FOLDER>, owned by VM_USER. The pipeline signs in as its own identity, whose
+# home folder is NOT the one the first-time (Playwright) set-up used, so the folder is named by its absolute path and the
+# commands run as the user who owns it. Set these as GitHub environment variables on `vm` (see docs/vm-deploy.md):
+#   VM_HOME    absolute home of the folder's owner, for example /home/alice  (empty: the pipeline's own $HOME)
+#   VM_USER    that owner, for example alice (empty: run as the pipeline's own user)
+#   VM_FOLDER  folder name under VM_HOME (default retriv)
 env:
-  VM_FOLDER: retriv
+  VM_HOME: ${{ vars.VM_HOME }}
+  VM_USER: ${{ vars.VM_USER }}
+  VM_FOLDER: ${{ vars.VM_FOLDER || 'retriv' }}
 
 jobs:
   build:
@@ -144,6 +152,14 @@ jobs:
           REGISTRY_USER: ${{ github.actor }}
         run: |
           rel="releases/${RELEASE:0:12}"
+          # VM_HOME, VM_USER and VM_FOLDER come from repository variables; refuse anything that is not a plain path or name.
+          [[ "$VM_FOLDER" =~ ^[A-Za-z0-9._-]+$ && "$VM_FOLDER" != .* ]] || { echo "::error::VM_FOLDER is not a plain folder name"; exit 1; }
+          [[ -z "$VM_HOME" || "$VM_HOME" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "::error::VM_HOME must be an absolute path"; exit 1; }
+          [[ -z "$VM_USER" || "$VM_USER" =~ ^[a-z_][a-z0-9._-]*$ ]] || { echo "::error::VM_USER is not a user name"; exit 1; }
+          [ -z "$VM_USER" ] || [ -n "$VM_HOME" ] || { echo "::error::set VM_HOME together with VM_USER"; exit 1; }
+          base="${VM_HOME:-\$HOME}/$VM_FOLDER" # an empty VM_HOME is expanded on the VM, as the pipeline's own user
+          as_owner=""
+          [ -z "$VM_USER" ] || as_owner="sudo -u $VM_USER "
           # Only the Compose file and the scripts travel; the code is already inside the images.
           tar -czf /tmp/release.tgz deploy/vm/docker-compose.yml deploy/vm/Caddyfile deploy/vm/retriv.sh
           {
@@ -151,14 +167,15 @@ jobs:
             echo "WEB_IMAGE=$WEB_IMAGE"
           } > /tmp/release.env
           ssh_vm() { az ssh vm -g "$RG" -n "$VM" -- "$@"; }
-          ssh_vm "mkdir -p ~/$VM_FOLDER/$rel" < /dev/null
-          ssh_vm "tar -xzf - -C ~/$VM_FOLDER/$rel && cp ~/$VM_FOLDER/$rel/deploy/vm/retriv.sh ~/$VM_FOLDER/retriv.sh && chmod +x ~/$VM_FOLDER/retriv.sh" < /tmp/release.tgz
-          ssh_vm "cat > ~/$VM_FOLDER/$rel/release.env" < /tmp/release.env
+          ssh_vm "${as_owner}mkdir -p $base/$rel" < /dev/null
+          ssh_vm "${as_owner}tar -xzf - -C $base/$rel" < /tmp/release.tgz
+          ssh_vm "${as_owner}sh -c 'cp $base/$rel/deploy/vm/retriv.sh $base/retriv.sh && chmod +x $base/retriv.sh'" < /dev/null
+          ssh_vm "${as_owner}tee $base/$rel/release.env > /dev/null" < /tmp/release.env
           # The registry is private. This job's own token (valid only while the job runs) lets the VM pull, and is
           # forgotten again straight after.
           printf '%s' "$REGISTRY_TOKEN" | ssh_vm "sudo docker login ghcr.io -u $REGISTRY_USER --password-stdin >/dev/null"
           status=0
-          ssh_vm "cd ~/$VM_FOLDER && ./retriv.sh deploy \$PWD/$rel" || status=$?
+          ssh_vm "${as_owner}$base/retriv.sh deploy $base/$rel" || status=$?
           ssh_vm "sudo docker logout ghcr.io >/dev/null" < /dev/null || true
           exit $status
       - name: Check it answers
@@ -182,4 +199,12 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - run: az extension add --name ssh --yes
       - name: Start the previous release (its images are still on the VM)
-        run: az ssh vm -g "$RG" -n "$VM" -- "cd ~/$VM_FOLDER && ./retriv.sh rollback"
+        run: |
+          [[ "$VM_FOLDER" =~ ^[A-Za-z0-9._-]+$ && "$VM_FOLDER" != .* ]] || { echo "::error::VM_FOLDER is not a plain folder name"; exit 1; }
+          [[ -z "$VM_HOME" || "$VM_HOME" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "::error::VM_HOME must be an absolute path"; exit 1; }
+          [[ -z "$VM_USER" || "$VM_USER" =~ ^[a-z_][a-z0-9._-]*$ ]] || { echo "::error::VM_USER is not a user name"; exit 1; }
+          [ -z "$VM_USER" ] || [ -n "$VM_HOME" ] || { echo "::error::set VM_HOME together with VM_USER"; exit 1; }
+          base="${VM_HOME:-\$HOME}/$VM_FOLDER"
+          as_owner=""
+          [ -z "$VM_USER" ] || as_owner="sudo -u $VM_USER "
+          az ssh vm -g "$RG" -n "$VM" -- "${as_owner}$base/retriv.sh rollback"
