@@ -68,18 +68,61 @@ CI passes on main
 
 Database changes stay forward-only and additive, so going back one release never needs a database restore.
 
-## One-time setup (needs someone who can manage Azure sign-in for this subscription)
+## One-time setup
+
+Nobody signs in while the pipeline runs. You set up a trust link between GitHub and Azure once. Needs `az login` as
+someone who may create an app registration and assign a role on the VM (otherwise ask whoever administers the
+subscription to run step 2).
 
 1. **First run from a laptop** with the Playwright command above. It creates `~/retriv/.env`, which holds
    the secrets and stays on the VM.
-2. **Azure sign-in for GitHub.** Reuse the Entra app registration that another-app's pipeline already uses if its owner
-   agrees, adding a federated credential for this repository's `vm` environment (subject
-   `repo:madhvi-n/knowledge-retrieval-system:environment:vm`). It needs permission to run `az ssh vm` on this one VM
-   (the *Virtual Machine Administrator Login* role on the VM). Ask for a narrow scope; do not use a wider role.
-3. **GitHub environment `vm`** with the variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
-   `AZURE_RESOURCE_GROUP` (`<resource-group>`) and `AZURE_VM_NAME` (`<vm-name>`).
+2. **Azure: an identity for the pipeline, trusted only for this repo's `vm` environment, allowed on this one VM.**
 
-Until step 2 and 3 are done the workflow fails at the sign-in step and changes nothing.
+   ```bash
+   APP_ID=$(az ad app create --display-name retriv-github-deploy --query appId -o tsv)
+   az ad sp create --id "$APP_ID"
+
+   az ad app federated-credential create --id "$APP_ID" --parameters '{
+     "name": "retriv-vm",
+     "issuer": "https://token.actions.githubusercontent.com",
+     "subject": "repo:madhvi-n/knowledge-retrieval-system:environment:vm",
+     "audiences": ["api://AzureADTokenExchange"]}'
+
+   az role assignment create --assignee "$APP_ID" --role "Virtual Machine Administrator Login" \
+     --scope "$(az vm show -g <resource-group> -n <vm-name> --query id -o tsv)"
+   ```
+
+   No password or key is created. Each run gets a short-lived token that Azure accepts only for this repository and
+   environment. Keep the role scoped to the VM; do not use a wider one.
+3. **GitHub: the environment `vm` and its variables** (the IDs are not secret, so they are variables):
+
+   ```bash
+   gh variable set AZURE_CLIENT_ID --env vm --body "$APP_ID"
+   gh variable set AZURE_TENANT_ID --env vm --body "$(az account show --query tenantId -o tsv)"
+   gh variable set AZURE_SUBSCRIPTION_ID --env vm --body "$(az account show --query id -o tsv)"
+   gh variable set AZURE_RESOURCE_GROUP --env vm --body <resource-group>
+   gh variable set AZURE_VM_NAME --env vm --body <vm-name>
+   ```
+
+Until steps 2 and 3 are done the workflow builds and scans the images, then fails at the Azure sign-in and changes
+nothing on the VM.
+
+**Known gap before the first real run:** the pipeline logs in to the VM as its own identity, so `~` is a different
+home folder from the one the Playwright set-up used. The workflow must use the full path
+`/home/<your user>/retriv` and run as that user, and this has not been changed or tried yet.
+
+## Secrets: what goes where
+
+| Secret or value | Where it lives | Why |
+| --- | --- | --- |
+| Azure client, tenant, subscription IDs, resource group, VM name | GitHub environment **variables** (`vm`) | Not secret; useless without GitHub's one-time token |
+| Registry pull token | GitHub's automatic `GITHUB_TOKEN`, valid for the run only | Nothing to store |
+| `SECRET_KEY`, `TOTP_ENCRYPTION_KEY`, `POSTGRES_PASSWORD` | `~/retriv/.env` on the VM (mode 600), generated once | Never pass through GitHub |
+| `ANTHROPIC_API_KEY` (optional) | On the VM in `.env`, or as a GitHub environment **secret** if you want it rotated from GitHub | A real key: never in the repository or in chat |
+| `POSTHOG_KEY`, `POSTHOG_HOST`, `POSTHOG_ORIGINS`, `ORGANISATION_NAME`, `COOKIE_POLICY_CONTACT` | `.env` on the VM | Public project settings, not secrets |
+
+To manage the Claude key from GitHub: `gh secret set ANTHROPIC_API_KEY --env vm` (it prompts for the value), and
+extend the deploy step to write it into the VM's `.env` through standard input so it never appears in a log.
 
 ## Reaching it
 
