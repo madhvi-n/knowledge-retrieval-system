@@ -14,7 +14,8 @@ DOCKER = r"""#!/usr/bin/env bash
 args="$*"
 echo "$args" >>"$STUB_LOG"
 case "$args" in
-  *"ps -q api"*) echo cid ;;
+  *"ps -q "*) echo cid ;;
+  "inspect -f {{.State.Status}}"*) echo "${WORKER_STATE:-running}" ;;
   inspect*) echo healthy ;;
   *pg_dump*) [ -n "${FAIL_DUMP:-}" ] && exit 1; echo DUMPDATA ;;
   *"pg_restore --list"*) cat >/dev/null ;;
@@ -39,6 +40,7 @@ def vm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("WORKER_SETTLE", "0")
     monkeypatch.setenv("STUB_LOG", str(tmp_path / "docker.log"))
     return root
 
@@ -130,3 +132,23 @@ def test_restore_refuses_a_backup_with_a_missing_half(vm: Path) -> None:
     (vm / "backups" / "retriv-x.dump").write_text("d")
     result = run(vm, "restore", "retriv-x", "--yes")
     assert result.returncode == 1 and "need both" in result.stderr
+
+
+def test_a_release_whose_worker_is_not_running_is_not_good(vm: Path) -> None:
+    result = run(vm, "deploy", str(release(vm, "one")), WORKER_STATE="restarting", HEALTH_TIMEOUT="2")
+    assert result.returncode == 1
+    assert not (vm / "state" / "current").exists()  # never marked as the current release
+
+
+def test_deploy_waits_for_the_ready_route_and_status_reports_it(vm: Path) -> None:
+    assert run(vm, "deploy", str(release(vm, "one"))).returncode == 0
+    assert any("/api/health/ready" in line for line in log(vm))  # asked the API itself, not only the container
+    assert "ready:    yes" in run(vm, "status").stdout
+
+
+def test_a_missing_redis_password_is_generated_privately_and_once(vm: Path) -> None:
+    run(vm, "deploy", str(release(vm, "one")))
+    env = (vm / ".env").read_text()
+    assert env.count("REDIS_PASSWORD=") == 1 and len(env.split("REDIS_PASSWORD=")[1].strip()) == 48
+    run(vm, "deploy", str(release(vm, "two")))  # a second deploy keeps it
+    assert (vm / ".env").read_text() == env

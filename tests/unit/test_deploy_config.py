@@ -63,5 +63,41 @@ def test_uvicorn_uses_the_forwarded_address_only_when_the_peer_is_trusted() -> N
     assert [host for host, _ in seen] == ["203.0.113.7", "198.51.100.9"]
 
 
-def test_the_compose_file_is_valid_yaml() -> None:
-    assert "services" in yaml.safe_load(VM_COMPOSE)
+def _compose() -> dict[str, Any]:
+    loaded: dict[str, Any] = yaml.safe_load(VM_COMPOSE)
+    return loaded
+
+
+def test_every_container_is_locked_down_limited_and_has_rotated_logs() -> None:
+    for name, service in _compose()["services"].items():
+        assert service["cap_drop"] == ["ALL"], name
+        assert "no-new-privileges:true" in service["security_opt"], name
+        assert service["mem_limit"] and service["cpus"], name
+        assert service["logging"] == {"driver": "json-file", "options": {"max-size": "10m", "max-file": "5"}}, name
+        assert service["restart"] == "unless-stopped", name
+
+
+def test_only_the_api_and_the_worker_reach_postgres_and_redis() -> None:
+    compose = _compose()
+    assert compose["networks"]["back"] == {"internal": True}  # no route out of the data network
+    on_back = {name for name, service in compose["services"].items() if "back" in service.get("networks", [])}
+    assert on_back == {"api", "worker", "postgres", "redis"}
+    for name in ("postgres", "redis"):
+        assert compose["services"][name]["networks"] == ["back"]
+    assert "ports" not in compose["services"]["postgres"] and "ports" not in compose["services"]["redis"]
+    assert compose["services"]["web"]["networks"] == ["front"]  # internet-facing: cannot see the data stores
+
+
+def test_redis_needs_a_password_and_nothing_connects_without_it() -> None:
+    redis = _compose()["services"]["redis"]
+    assert "--requirepass" in redis["command"] and "$$REDIS_PASSWORD" in redis["command"]
+    assert redis["environment"]["REDISCLI_AUTH"].startswith("${REDIS_PASSWORD:?")  # the health check authenticates
+    assert _compose()["services"]["api"]["environment"]["REDIS_URL"].startswith("redis://:${REDIS_PASSWORD")
+
+
+def test_the_api_is_healthy_only_when_it_is_ready_and_the_root_file_systems_are_read_only() -> None:
+    services = _compose()["services"]
+    assert "/api/health/ready" in services["api"]["healthcheck"]["test"][-1]
+    for name in ("api", "worker", "web", "postgres", "redis"):
+        assert services[name]["read_only"] is True, name
+    assert "/tmp" in services["worker"]["tmpfs"]  # uploads are unpacked there

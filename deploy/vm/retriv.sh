@@ -6,7 +6,7 @@
 #   retriv.sh rollback               start the previous release again (data is kept)
 #   retriv.sh backup                 dump the database and archive the uploaded files into backups/ (mode 600, last 7 kept)
 #   retriv.sh restore <backup> --yes put a backup back (database and files together); the stack is stopped meanwhile
-#   retriv.sh status
+#   retriv.sh status                 which release is current, what runs, and whether the API reports ready
 #
 # Every deploy that follows a previous release takes a backup first (set SKIP_BACKUP=1 to skip it, not recommended).
 
@@ -16,6 +16,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE="$ROOT/state"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-300}"
+WORKER_SETTLE="${WORKER_SETTLE:-5}" # seconds to let the worker prove it does not crash before calling a release good
 BACKUP_DIR="${BACKUP_DIR:-$ROOT/backups}"
 KEEP_BACKUPS="${KEEP_BACKUPS:-7}"
 export COMPOSE_PROJECT_NAME=retriv
@@ -39,11 +40,22 @@ wait_healthy() {
     id="$(compose "$release" ps -q api 2>/dev/null || true)"
     if [ -n "$id" ]; then
       status="$(sudo docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || echo missing)"
-      case "$status" in healthy) return 0 ;; unhealthy | exited | dead) return 1 ;; esac
+      case "$status" in
+        healthy) api_ready "$release" && sleep "$WORKER_SETTLE" && worker_running "$release" && return 0 ;; # the worker must stay up too
+        unhealthy | exited | dead) return 1 ;;
+      esac
     fi
     sleep 3
   done
   return 1
+}
+
+# Ready means the API answers /api/health/ready, which asks Postgres and Redis (the container health check asks the same).
+api_ready() { compose "$1" exec -T api python -c "import urllib.request as u; u.urlopen('http://localhost:8000/api/health/ready', timeout=5)" >/dev/null 2>&1; }
+worker_running() {
+  local id
+  id="$(compose "$1" ps -q worker 2>/dev/null || true)"
+  [ -n "$id" ] && [ "$(sudo docker inspect -f '{{.State.Status}}' "$id" 2>/dev/null)" = running ]
 }
 
 # A backup is two files with one timestamp: <stamp>.dump (pg_dump custom format) and <stamp>.appdata.tar (uploaded files and
@@ -92,8 +104,12 @@ restore() {
 }
 
 # One settings file serves every release: the first time, adopt the one the Playwright set-up wrote beside the code.
+# Redis now has a password; a .env from before that gets a generated one (written privately, never printed).
 start() {
   if [ ! -f "$ROOT/.env" ] && [ -f "$ROOT/deploy/vm/.env" ]; then cp -p "$ROOT/deploy/vm/.env" "$ROOT/.env"; fi
+  if ! grep -q '^REDIS_PASSWORD=.' "$ROOT/.env"; then
+    (umask 077 && printf 'REDIS_PASSWORD=%s\n' "$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" >>"$ROOT/.env")
+  fi
   ln -sf "$ROOT/.env" "$1/deploy/vm/.env"
   if [ -f "$1/release.env" ]; then
     compose "$1" pull --quiet api web  # the worker uses the API image
@@ -140,6 +156,9 @@ case "${1:-status}" in
   restore) shift; restore "$@" ;;
   status)
     echo "current:  $(read_state current)"; echo "previous: $(read_state previous)"
+    if [ -n "$(read_state current)" ] && [ -d "$(read_state current)" ]; then
+      if api_ready "$(read_state current)"; then echo "ready:    yes (database and Redis answer)"; else echo "ready:    NO"; fi
+    fi
     tail -n 5 "$STATE/history.log" 2>/dev/null || true
     sudo docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --format '{{.Names}}\t{{.Status}}' ;;
   *) echo "usage: retriv.sh deploy <release-dir> | rollback | backup | restore <backup> --yes | status" >&2; exit 2 ;;

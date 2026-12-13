@@ -59,12 +59,13 @@ test.describe("deploy", () => {
 cd ~/${FOLDER}/deploy/vm
 if [ ! -f .env ]; then
   cp .env.example .env
-  sed -i "s|^SECRET_KEY=.*|SECRET_KEY=$(openssl rand -hex 32)|; s|^TOTP_ENCRYPTION_KEY=.*|TOTP_ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')|; s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|" .env
+  sed -i "s|^SECRET_KEY=.*|SECRET_KEY=$(openssl rand -hex 32)|; s|^TOTP_ENCRYPTION_KEY=.*|TOTP_ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')|; s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|; s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$(openssl rand -hex 24)|" .env
   chmod 600 .env
   echo "created .env"
 else
   echo "kept the existing .env (its secrets are unchanged)"
 fi
+grep -q '^REDIS_PASSWORD=.' .env || { (umask 077; printf 'REDIS_PASSWORD=%s\\n' "$(openssl rand -hex 24)" >> .env); echo "added a Redis password"; }
 grep -c '^POSTGRES_PASSWORD=.\\+' .env >/dev/null && echo "secrets present"`);
     expect(r.code, r.err).toBe(0);
     console.log(r.out.trim());

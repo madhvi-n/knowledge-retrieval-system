@@ -162,7 +162,7 @@ jobs:
           ssh_vm "sudo docker logout ghcr.io >/dev/null" < /dev/null || true
           exit $status
       - name: Check it answers
-        run: az ssh vm -g "$RG" -n "$VM" -- "curl -fsS http://127.0.0.1:8081/api/health"
+        run: az ssh vm -g "$RG" -n "$VM" -- "curl -fsS http://127.0.0.1:8081/api/health/ready"
 
   rollback:
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback' && github.ref == 'refs/heads/main'

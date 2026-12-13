@@ -66,6 +66,15 @@ def _default_limiter(settings: Settings) -> RateLimiter:
     return RedisRateLimiter(redis.Redis.from_url(settings.redis_url))
 
 
+def _readiness_redis(settings: Settings) -> Any:
+    """A Redis client for /api/health/ready only (short timeouts, so a dead Redis answers quickly). None in tests."""
+    if settings.app_env == "test" or not settings.redis_url:
+        return None
+    import redis
+
+    return redis.Redis.from_url(settings.redis_url, socket_connect_timeout=2, socket_timeout=2)
+
+
 def _default_cache(settings: Settings) -> AnswerCache:
     if settings.app_env == "test":
         return MemoryCache()
@@ -103,6 +112,7 @@ def create_app(
     app.state.hasher = make_hasher(settings)
     app.state.dummy_hash = hash_password(app.state.hasher, "not a real password")
     app.state.box = SecretBox(settings.totp_encryption_key)
+    app.state.redis = _readiness_redis(settings)
     app.state.limiter = limiter or _default_limiter(settings)
     app.state.clock = clock or (lambda: datetime.now(UTC))
     app.state.file_store = file_store or build_file_store(settings)

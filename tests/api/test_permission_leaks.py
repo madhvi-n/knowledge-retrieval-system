@@ -197,6 +197,7 @@ def test_a_user_with_both_a_direct_and_a_team_grant_sees_the_collection_once(org
 
 PUBLIC = {
     ("GET", "/api/health"),
+    ("GET", "/api/health/ready"),
     ("GET", "/api/public-config"),
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/set-password"),

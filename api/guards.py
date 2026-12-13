@@ -10,7 +10,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 # The API only ever answers with JSON, so its policy forbids everything. The web app's own policy is in
 # web/nginx.conf (it must allow its own scripts and styles).
 API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-HEALTH_PATH = "/api/health"
+HEALTH_PATHS = ("/api/health", "/api/health/ready")
 
 
 class SecurityHeadersMiddleware:
@@ -50,14 +50,14 @@ def host_allowed(host: str, allowed: set[str]) -> bool:
 
 
 class HostAllowlistMiddleware:
-    """Refuse requests whose Host header is not one of ours. The health route is exempt: the platform's probes
+    """Refuse requests whose Host header is not one of ours. The health routes are exempt: the platform's probes
     call the container by its own address."""
 
     def __init__(self, app: ASGIApp, *, hosts: set[str]):
         self.app, self.hosts = app, hosts
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and self.hosts and scope["path"] != HEALTH_PATH:
+        if scope["type"] == "http" and self.hosts and scope["path"] not in HEALTH_PATHS:
             host = next((v.decode() for k, v in scope["headers"] if k == b"host"), "")
             if not host_allowed(host, self.hosts):
                 await JSONResponse({"detail": "This address is not served here."}, 400)(scope, receive, send)

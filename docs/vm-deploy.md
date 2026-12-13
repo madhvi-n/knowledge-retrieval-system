@@ -112,6 +112,25 @@ nothing on the VM.
 home folder from the one the Playwright set-up used. The workflow must use the full path
 `/home/<your user>/<username>` and run as that user, and this has not been changed or tried yet.
 
+## How the containers are locked down
+
+`deploy/vm/docker-compose.yml` runs every container with all Linux capabilities dropped (only the few each image
+needs are added back), `no-new-privileges`, a memory and CPU limit, and logs rotated at 10 MB x 5 files. The API,
+worker, web, Postgres and Redis also have a read-only root file system (scratch space is a tmpfs, data is on volumes).
+Limits for the API and worker can be raised in `.env` (`API_MEM_LIMIT`, `API_CPUS`, `WORKER_MEM_LIMIT`, `WORKER_CPUS`).
+
+- **Networks.** `front` joins web and API. `back` is internal (no route out) and joins only the API, worker, Postgres and
+  Redis, so the internet-facing web container cannot reach the data stores. The worker also has an `egress` network
+  to reach model providers.
+- **Redis has a password** (`REDIS_PASSWORD` in `.env`; `retriv.sh` adds one to an older `.env` the first time) and keeps
+  nothing on disk.
+- **Readiness.** `/api/health` is a cheap "the process is up" answer. `/api/health/ready` also asks Postgres and Redis
+  and answers 503 if either fails. The API's container health check, `retriv.sh` (which also checks the worker stays
+  up) and the pipeline's final check all use it; `retriv.sh status` shows it.
+- **Client address.** nginx writes the address it saw into `X-Forwarded-For`, so the API logs and rate-limits the real
+  client. With the optional Caddy profile set `TRUSTED_PROXY` in `.env` to Caddy's address or network so its headers
+  are believed; `FORWARDED_ALLOW_IPS` limits who the API believes (default: Docker's private ranges).
+
 ## Backups and restore
 
 Everything Retriv keeps is in two Docker volumes: the database (`pgdata`) and the uploaded files with the local search
