@@ -143,7 +143,12 @@ test("an editor replaces a file and the versions tab shows both", async ({ page 
   await page.getByRole("link", { name: "Travel policy.md" }).click();
   await page.getByRole("tab", { name: "Versions" }).click();
   await expect(page.locator("tbody tr")).toHaveCount(2);
-  await expect(page.locator("tbody tr").first()).toContainText("In use");
+  // The list says Ready from the old version until the new one is processed, so wait for the switch.
+  await expect(async () => {
+    await page.reload();
+    await page.getByRole("tab", { name: "Versions" }).click();
+    await expect(page.locator("tbody tr").first()).toContainText("In use", { timeout: 2000 });
+  }).toPass({ timeout: 60_000 });
   await expect(page.locator("tbody tr").nth(1)).toContainText("Replaced");
   await page.getByRole("tab", { name: "Passages" }).click();
   await expect(page.getByText(/two hundred and fifty dollars/)).toBeVisible(); // the new text is what is searchable

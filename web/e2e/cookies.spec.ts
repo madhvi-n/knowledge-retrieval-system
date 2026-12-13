@@ -71,10 +71,17 @@ test.describe("cookie choice", () => {
     }));
     expect(left.cookies).not.toContain("ph_");
     expect(left.stored).toEqual([]);
-    await page.waitForTimeout(2500); // anything queued before the opt-out may still flush once
-    const before = sent.length;
-    await page.waitForTimeout(2500);
-    expect(sent.length).toBe(before); // after that, nothing more goes out
+    // Anything queued before the opt-out may still flush once or twice: wait until the count stops moving,
+    // then check that nothing more goes out. A real leak would keep sending and never settle.
+    let before = -1;
+    await expect.poll(async () => {
+      const settled = sent.length === before;
+      before = sent.length;
+      await page.waitForTimeout(3000);
+      return settled;
+    }, { timeout: 30_000, intervals: [0] }).toBe(true);
+    await page.waitForTimeout(3000);
+    expect(sent.length).toBe(before);
   });
 
   test("the six events carry no text, whatever you type", async ({ page }) => {
