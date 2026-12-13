@@ -34,4 +34,7 @@ them all with `pytest` (they need the test database, see the README) and `cd web
 - **The Postgres firewall rule allows Azure services.** Move it to a private network before holding real data.
 - **Rate limits fail open** if Redis is unreachable (the limiter logs a warning); sign-in lockout still applies
   because it is kept in Postgres.
+- **A written security audit lists further open findings**, by phase and with fixes and status:
+  [before deployment](security/audit-pre-deployment.md), [during deployment](security/audit-during-deployment.md) and
+  [after deployment](security/audit-post-deployment.md). Each finding's Status says whether it is still open.
 - **Not independently audited.** These are the project's own tests, not a penetration test.

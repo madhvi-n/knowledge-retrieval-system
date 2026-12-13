@@ -196,6 +196,9 @@ It writes `report.json` and `report.html` (thresholds, results by question type,
   test that proves it. Per-user limits are `QUESTIONS_PER_MINUTE` (20), `QUESTIONS_PER_DAY` (500) and
   `CHANGES_PER_MINUTE` (6); `ALLOWED_HOSTS` is required in production. A collection can have a monthly cost
   budget (set through the API, `PATCH /api/collections/{id}`; there is no field for it in the interface yet): when its estimated spend is reached, new questions about it are refused.
+- **[docs/security/](docs/security/):** the written security audit in three parts ([before](docs/security/audit-pre-deployment.md),
+  [during](docs/security/audit-during-deployment.md) and [after](docs/security/audit-post-deployment.md) deployment), each
+  finding with its fix and whether it is still open.
 - **[docs/runbook.md](docs/runbook.md):** deploy, roll back, restore (documents, the search index with
   `python -m api.reindex`, the database), on-call alerts and what to do about each.
 - **Load test:** `python scripts/loadtest.py --base http://localhost:5173 --admin-email <admin> --rate 4 --duration 900`
