@@ -1,6 +1,6 @@
 # Deploying Retriv to the shared Azure VM
 
-Retriv runs on `<vm-name>` in its own folder (`~/retriv`) and its own Compose project
+Retriv runs on `<vm-name>` in its own folder (`~/<username>`) and its own Compose project
 (`retriv`). Another app (another-app) lives on the same machine and owns ports 80 and 443. Nothing here stops,
 restarts or reads it. Retriv listens only on the VM's loopback port 8081, so you reach it through an SSH tunnel.
 
@@ -15,7 +15,7 @@ sign-in below. Answers use the offline stand-in model until `ANTHROPIC_API_KEY` 
 ## What is on the VM
 
 ```
-~/retriv/
+~/<username>/
 ├── deploy/vm/          # compose file, .env (secrets, mode 600, never committed)
 ├── retriv.sh           # deploy / rollback / status (from the pipeline)
 ├── releases/<commit>/  # one folder per release; the last five are kept
@@ -33,7 +33,7 @@ Docker volumes `appdata` and `pgdata`. Check with `sudo docker compose -p retriv
 | Release unit | Image by digest from GHCR | The same: API and web images built in CI, pushed to GHCR, deployed by digest |
 | Rollback | `another-app.sh` restores previous image and data snapshot | `retriv.sh` starts the previous release; data is never changed, because migrations are additive |
 | Public access | Own Caddy on 80/443 | None by default (SSH tunnel); ports 80/443 are another-app's |
-| Where to look | `/opt/another-app` | `~/retriv` |
+| Where to look | `/opt/another-app` | `~/<username>` |
 
 ## Two ways to deploy
 
@@ -55,7 +55,7 @@ CI passes on main
 
 1. **Build (GitHub-hosted runner).** `ghcr.io/madhvi-n/retriv-api` (also runs the worker) and `retriv-web`, tagged
    with the commit and referred to afterwards only by digest. What CI tested is exactly what runs.
-2. **Deploy.** Only the Compose file and scripts travel to `~/retriv/releases/<commit>/`; the code is
+2. **Deploy.** Only the Compose file and scripts travel to `~/<username>/releases/<commit>/`; the code is
    already in the images. The registry is private, so the job hands the VM its own token (valid only while the job
    runs) to pull with, then logs out again. No registry password is stored anywhere.
 3. **`retriv.sh deploy`** pulls the images, starts them, waits up to 5 minutes for the API to report healthy, and on
@@ -64,7 +64,7 @@ CI passes on main
    still on the VM, so nothing is pulled or rebuilt.
 
 `retriv.sh` keeps the last five releases and records `current` and `previous` in `state/`. On the VM:
-`~/retriv/retriv.sh status`.
+`~/<username>/retriv.sh status`.
 
 Database changes stay forward-only and additive, so going back one release never needs a database restore.
 
@@ -74,7 +74,7 @@ Nobody signs in while the pipeline runs. You set up a trust link between GitHub 
 someone who may create an app registration and assign a role on the VM (otherwise ask whoever administers the
 subscription to run step 2).
 
-1. **First run from a laptop** with the Playwright command above. It creates `~/retriv/.env`, which holds
+1. **First run from a laptop** with the Playwright command above. It creates `~/<username>/.env`, which holds
    the secrets and stays on the VM.
 2. **Azure: an identity for the pipeline, trusted only for this repo's `vm` environment, allowed on this one VM.**
 
@@ -109,7 +109,7 @@ nothing on the VM.
 
 **Known gap before the first real run:** the pipeline logs in to the VM as its own identity, so `~` is a different
 home folder from the one the Playwright set-up used. The workflow must use the full path
-`/home/<your user>/retriv` and run as that user, and this has not been changed or tried yet.
+`/home/<your user>/<username>` and run as that user, and this has not been changed or tried yet.
 
 ## Secrets: what goes where
 
@@ -117,7 +117,7 @@ home folder from the one the Playwright set-up used. The workflow must use the f
 | --- | --- | --- |
 | Azure client, tenant, subscription IDs, resource group, VM name | GitHub environment **variables** (`vm`) | Not secret; useless without GitHub's one-time token |
 | Registry pull token | GitHub's automatic `GITHUB_TOKEN`, valid for the run only | Nothing to store |
-| `SECRET_KEY`, `TOTP_ENCRYPTION_KEY`, `POSTGRES_PASSWORD` | `~/retriv/.env` on the VM (mode 600), generated once | Never pass through GitHub |
+| `SECRET_KEY`, `TOTP_ENCRYPTION_KEY`, `POSTGRES_PASSWORD` | `~/<username>/.env` on the VM (mode 600), generated once | Never pass through GitHub |
 | `ANTHROPIC_API_KEY` (optional) | On the VM in `.env`, or as a GitHub environment **secret** if you want it rotated from GitHub | A real key: never in the repository or in chat |
 | `POSTHOG_KEY`, `POSTHOG_HOST`, `POSTHOG_ORIGINS`, `ORGANISATION_NAME`, `COOKIE_POLICY_CONTACT` | `.env` on the VM | Public project settings, not secrets |
 
