@@ -6,8 +6,8 @@ from typing import Any
 
 import numpy as np
 
-from core.providers.base import ModelProvider
-from core.search.base import Vector
+from rag.providers.base import ModelProvider
+from rag.search.base import Vector
 
 # Models we allow, and the fixed size of the vector each one makes.
 MODEL_DIMS = {

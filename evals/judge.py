@@ -13,9 +13,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from core.answer import _defence
-from core.evidence import _content
-from core.providers.base import ModelProvider
+from rag.answer import _defence
+from rag.evidence import _content
+from rag.providers.base import ModelProvider
 
 PROMPTS = Path(__file__).parent / "judges"
 _CITE = re.compile(r"\[(\d+)\]")

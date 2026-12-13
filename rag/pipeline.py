@@ -4,12 +4,12 @@ import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
-from core.answer import DEFAULT_SYSTEM_PROMPT, Delta, Done, Turn, answer_stream
-from core.chunking import chunk_pages
-from core.providers.base import ModelProvider
-from core.rerank import select_passages
-from core.search.base import Chunk, SearchBackend, SearchHit
-from core.settings import RetrievalSettings
+from rag.answer import DEFAULT_SYSTEM_PROMPT, Delta, Done, Turn, answer_stream
+from rag.chunking import chunk_pages
+from rag.providers.base import ModelProvider
+from rag.rerank import select_passages
+from rag.search.base import Chunk, SearchBackend, SearchHit
+from rag.settings import RetrievalSettings
 
 EMBED_BATCH = 32
 _NAMESPACE = uuid.UUID("6f1c3c0e-8f5a-4c55-9a53-0d2b4f6a7e11")

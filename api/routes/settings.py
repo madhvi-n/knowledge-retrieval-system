@@ -25,9 +25,9 @@ from api.settings_store import (
     to_row,
     validate,
 )
-from core.answer import DEFAULT_SYSTEM_PROMPT
-from core.settings import RetrievalSettings
 from db.models import Chunk, Document, DocumentVersion, SettingsHistory, User
+from rag.answer import DEFAULT_SYSTEM_PROMPT
+from rag.settings import RetrievalSettings
 
 router = APIRouter()
 

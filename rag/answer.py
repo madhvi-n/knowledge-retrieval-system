@@ -8,9 +8,9 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from core import telemetry
-from core.providers.base import ModelProvider
-from core.search.base import SearchHit
-from core.settings import RetrievalSettings
+from rag.providers.base import ModelProvider
+from rag.search.base import SearchHit
+from rag.settings import RetrievalSettings
 
 log = logging.getLogger("retriv.answer")
 

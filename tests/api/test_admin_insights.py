@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 
 from api.config import Settings
-from core.chunking import count_tokens
 from db.models import (
     AuditLog,
     EvalRun,
@@ -18,6 +17,7 @@ from db.models import (
     MessageSource,
     UsageEvent,
 )
+from rag.chunking import count_tokens
 from tests import files
 from tests.api.asking import ask, of
 from tests.api.conftest import Person, World

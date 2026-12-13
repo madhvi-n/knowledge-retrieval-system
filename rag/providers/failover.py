@@ -10,8 +10,8 @@ import queue
 import threading
 from collections.abc import Iterator, Sequence
 
-from core.providers.base import ModelProvider
-from core.search.base import Vector
+from rag.providers.base import ModelProvider
+from rag.search.base import Vector
 
 
 class FailoverProvider(ModelProvider):

@@ -6,9 +6,9 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from core.search.azure_search import AzureSearchBackend
-from core.search.base import SearchBackend
-from core.search.local import LocalBackend
+from rag.search.azure_search import AzureSearchBackend
+from rag.search.base import SearchBackend
+from rag.search.local import LocalBackend
 from tests.fake_azure_search import FakeAzureSearch
 from tests.helpers import CORPUS, DIM, PROVIDER, build_local, embed, make_chunk
 

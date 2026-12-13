@@ -36,7 +36,7 @@ class SearchHit:
     dense_score: float | None = None
     sparse_rank: int | None = None
     sparse_score: float | None = None
-    relevance: float | None = None  # cosine to the query, set by core.rerank
+    relevance: float | None = None  # cosine to the query, set by rag.rerank
     final_rank: int | None = None  # rank after reranking and the threshold
 
 

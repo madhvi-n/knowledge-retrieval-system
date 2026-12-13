@@ -13,9 +13,9 @@ from api.config import get_settings
 from api.settings_store import current, default_retrieval
 from core import telemetry
 from core.parsing.ocr import DocumentIntelligenceOcr, OcrEngine
-from core.providers import get_provider
-from core.settings import RetrievalSettings
 from db.models import IngestionJob
+from rag.providers import get_provider
+from rag.settings import RetrievalSettings
 from worker.ingest import Ingestor
 
 POLL_SECONDS = 2

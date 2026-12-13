@@ -2,12 +2,12 @@
 
 import pytest
 
-from core.answer import Delta, Done
 from core.cli import main
 from core.parsing.basic import read_pages
-from core.pipeline import Retrieved, ask, index_pages
-from core.search.local import LocalBackend
-from core.settings import RetrievalSettings
+from rag.answer import Delta, Done
+from rag.pipeline import Retrieved, ask, index_pages
+from rag.search.local import LocalBackend
+from rag.settings import RetrievalSettings
 from tests.helpers import DIM, FIXTURE_PDF, PROVIDER, SETTINGS
 
 

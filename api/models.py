@@ -5,12 +5,12 @@ ANSWER_PROVIDER, each defaulting to MODEL_PROVIDER), because some vendors only d
 """
 
 from api.config import Settings
-from core.providers import get_provider
-from core.providers.anthropic import AnthropicProvider
-from core.providers.azure_openai import AzureOpenAIProvider
-from core.providers.base import ModelProvider
-from core.providers.failover import FailoverProvider
-from core.providers.huggingface import HuggingFaceProvider
+from rag.providers import get_provider
+from rag.providers.anthropic import AnthropicProvider
+from rag.providers.azure_openai import AzureOpenAIProvider
+from rag.providers.base import ModelProvider
+from rag.providers.failover import FailoverProvider
+from rag.providers.huggingface import HuggingFaceProvider
 
 
 class ModelHub:

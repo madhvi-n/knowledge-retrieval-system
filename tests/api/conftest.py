@@ -21,9 +21,6 @@ from api.models import ModelHub
 from api.ratelimit import MemoryRateLimiter
 from api.security import hash_password
 from core.files import LocalFileStore
-from core.providers.fake import FakeProvider
-from core.search.local import LocalBackend
-from core.settings import RetrievalSettings
 from db.models import (
     Base,
     Chunk,
@@ -36,6 +33,9 @@ from db.models import (
     User,
 )
 from db.queue import PostgresJobQueue
+from rag.providers.fake import FakeProvider
+from rag.search.local import LocalBackend
+from rag.settings import RetrievalSettings
 from worker.ingest import Ingestor
 
 PASSWORD = "correct horse battery staple"

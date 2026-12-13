@@ -2,7 +2,7 @@
 
 Pages are PDF pages, slides and sheets; Word, HTML, Markdown and text files have no pages.
 Headings come out as Markdown `#` lines and table rows and list items as `- ` lines, which
-is what core.chunking splits on. These readers run inside the sandbox (see sandbox.py).
+is what rag.chunking splits on. These readers run inside the sandbox (see sandbox.py).
 """
 
 import re

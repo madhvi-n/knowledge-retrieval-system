@@ -9,13 +9,13 @@ import sys
 import uuid
 from pathlib import Path
 
-from core.answer import Delta, Done, Turn
 from core.parsing.basic import read_pages
-from core.pipeline import Retrieved, ask, index_pages
-from core.providers import get_provider
-from core.search.base import SearchHit
-from core.search.local import LocalBackend
-from core.settings import RetrievalSettings
+from rag.answer import Delta, Done, Turn
+from rag.pipeline import Retrieved, ask, index_pages
+from rag.providers import get_provider
+from rag.search.base import SearchHit
+from rag.search.local import LocalBackend
+from rag.settings import RetrievalSettings
 
 COLLECTION = ("default", "Default")
 

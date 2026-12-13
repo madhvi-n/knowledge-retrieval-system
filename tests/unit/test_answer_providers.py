@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from core.answer import (
+from rag.answer import (
     CITATION_RULE,
     DEFAULT_SYSTEM_PROMPT,
     UNTRUSTED_RULE,
@@ -18,12 +18,12 @@ from core.answer import (
     build_user_prompt,
     check_citations,
 )
-from core.providers import get_provider
-from core.providers.base import ModelProvider
-from core.providers.fake import FakeProvider
-from core.providers.gemini import GeminiProvider
-from core.search.base import SearchHit
-from core.settings import RetrievalSettings
+from rag.providers import get_provider
+from rag.providers.base import ModelProvider
+from rag.providers.fake import FakeProvider
+from rag.providers.gemini import GeminiProvider
+from rag.search.base import SearchHit
+from rag.settings import RetrievalSettings
 from tests.helpers import make_chunk
 
 SETTINGS = RetrievalSettings(embedding_dim=128)

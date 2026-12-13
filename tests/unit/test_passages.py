@@ -1,4 +1,4 @@
-from core.passages import overlap_length, running_header_length
+from rag.passages import overlap_length, running_header_length
 
 
 def test_the_repeated_start_of_the_next_passage_is_found() -> None:

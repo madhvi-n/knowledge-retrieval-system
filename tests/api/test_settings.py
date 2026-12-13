@@ -4,8 +4,8 @@ from typing import Any
 
 import pytest
 
-from core.answer import DEFAULT_SYSTEM_PROMPT
 from db.models import Document, SettingsHistory
+from rag.answer import DEFAULT_SYSTEM_PROMPT
 from tests import files
 from tests.api.asking import ask, of
 from tests.api.site import Site

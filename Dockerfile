@@ -16,6 +16,7 @@ ENV HF_HUB_OFFLINE=1
 COPY alembic.ini .
 COPY api api
 COPY core core
+COPY rag rag
 COPY db db
 COPY worker worker
 # /data holds uploaded files and the local search index; compose mounts one volume there for api and worker.

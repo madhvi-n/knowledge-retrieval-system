@@ -19,19 +19,19 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from api.config import Settings
 from core import telemetry
-from core.chunking import chunk_pages
 from core.files import FileNotInStore, FileStore
 from core.parsing.errors import ParseError
 from core.parsing.ocr import OcrEngine, OcrError
 from core.parsing.sandbox import parse_in_sandbox
-from core.pipeline import chunk_id
 from core.pricing import cost_usd
-from core.providers.base import ModelProvider
-from core.search.base import Chunk as IndexChunk
-from core.search.base import SearchBackend, Vector
-from core.settings import RetrievalSettings
 from db.models import Chunk, Document, DocumentVersion, UsageEvent
 from db.queue import ClaimedJob, JobQueue
+from rag.chunking import chunk_pages
+from rag.pipeline import chunk_id
+from rag.providers.base import ModelProvider
+from rag.search.base import Chunk as IndexChunk
+from rag.search.base import SearchBackend, Vector
+from rag.settings import RetrievalSettings
 
 log = logging.getLogger("retriv.worker")
 

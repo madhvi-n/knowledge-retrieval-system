@@ -13,7 +13,7 @@ import httpx
 import numpy as np
 from rank_bm25 import BM25Okapi
 
-from core.search.local import tokenize
+from rag.search.local import tokenize
 
 _IN = re.compile(r"^search\.in\((\w+), '(.*)', ','\)$")
 _EQ = re.compile(r"^(\w+) eq '(.*)'$")

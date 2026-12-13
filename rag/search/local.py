@@ -16,8 +16,8 @@ import numpy as np
 from rank_bm25 import BM25Okapi
 
 from core import telemetry
-from core.search.base import Chunk, SearchBackend, SearchHit, Vector
-from core.search.fusion import reciprocal_rank_fusion
+from rag.search.base import Chunk, SearchBackend, SearchHit, Vector
+from rag.search.fusion import reciprocal_rank_fusion
 
 _WORD = re.compile(r"[a-z0-9]+")
 _FORMAT = 1

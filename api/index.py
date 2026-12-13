@@ -7,8 +7,8 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
-from core.search.base import SearchBackend
-from core.search.local import LocalBackend
+from rag.search.base import SearchBackend
+from rag.search.local import LocalBackend
 
 
 class IndexView(ABC):

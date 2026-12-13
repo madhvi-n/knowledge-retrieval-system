@@ -19,8 +19,8 @@ import httpx
 import numpy as np
 
 from core import telemetry
-from core.search.base import Chunk, SearchBackend, SearchHit, Vector
-from core.search.fusion import reciprocal_rank_fusion
+from rag.search.base import Chunk, SearchBackend, SearchHit, Vector
+from rag.search.fusion import reciprocal_rank_fusion
 
 API_VERSION = "2024-07-01"
 BATCH = 500

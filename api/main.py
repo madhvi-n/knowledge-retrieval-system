@@ -23,8 +23,8 @@ from api.security import SecretBox, hash_password, make_hasher
 from api.settings_store import SettingsStore, default_retrieval
 from core import telemetry
 from core.files import FileStore
-from core.settings import RetrievalSettings
 from db.queue import JobQueue
+from rag.settings import RetrievalSettings
 
 
 class RequestContextMiddleware:

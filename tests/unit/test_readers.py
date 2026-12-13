@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from core.chunking import chunk_pages
 from core.parsing import detect as d
 from core.parsing.errors import ParseError
 from core.parsing.sandbox import parse_in_sandbox
+from rag.chunking import chunk_pages
 from tests import files
 
 

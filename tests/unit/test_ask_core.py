@@ -8,12 +8,12 @@ from typing import Any
 import httpx
 import pytest
 
-from core.answer import Turn
-from core.evidence import supporting_sentence
-from core.memory import summarise
-from core.providers.azure_openai import AzureOpenAIProvider
-from core.providers.base import ModelProvider
-from core.providers.failover import FailoverProvider
+from rag.answer import Turn
+from rag.evidence import supporting_sentence
+from rag.memory import summarise
+from rag.providers.azure_openai import AzureOpenAIProvider
+from rag.providers.base import ModelProvider
+from rag.providers.failover import FailoverProvider
 from tests.helpers import PROVIDER
 
 PASSAGE = (

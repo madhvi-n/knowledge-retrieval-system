@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[2]
-SOURCE_DIRS = ("api", "core", "db", "worker", "evals")
+SOURCE_DIRS = ("api", "core", "rag", "db", "worker", "evals")
 
 
 def python_files() -> list[Path]:

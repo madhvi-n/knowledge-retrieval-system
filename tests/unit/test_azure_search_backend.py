@@ -2,7 +2,7 @@ import httpx
 import numpy as np
 import pytest
 
-from core.search.azure_search import AzureSearchBackend, in_filter, keywords
+from rag.search.azure_search import AzureSearchBackend, in_filter, keywords
 from tests.fake_azure_search import FakeAzureSearch
 from tests.helpers import DIM, PROVIDER, embed, make_chunk
 

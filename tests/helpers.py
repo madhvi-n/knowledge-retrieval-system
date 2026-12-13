@@ -1,9 +1,9 @@
 from collections.abc import Sequence
 
-from core.providers.fake import FakeProvider
-from core.search.base import Chunk
-from core.search.local import LocalBackend
-from core.settings import RetrievalSettings
+from rag.providers.fake import FakeProvider
+from rag.search.base import Chunk
+from rag.search.local import LocalBackend
+from rag.settings import RetrievalSettings
 
 DIM = 256
 PROVIDER = FakeProvider()

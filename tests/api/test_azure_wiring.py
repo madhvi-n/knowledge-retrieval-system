@@ -9,9 +9,9 @@ from api.backends import AzureIndex, build_file_store, build_index, build_queue,
 from api.config import Settings
 from api.index import LocalFileIndex
 from core.files import LocalFileStore
-from core.search.azure_search import AzureSearchBackend
-from core.search.local import LocalBackend
 from db.queue import PostgresJobQueue
+from rag.search.azure_search import AzureSearchBackend
+from rag.search.local import LocalBackend
 from tests import files
 from tests.api.conftest import World
 from tests.api.site import Site

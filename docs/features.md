@@ -11,12 +11,12 @@ built yet.
 
 | Feature | What it does | Where it lives |
 |---|---|---|
-| Dense (meaning) search | Finds passages whose meaning is close to the question, using a FAISS index of embeddings | `core/search/` |
-| Keyword search (BM25) | Finds passages that share the exact words of the question | `core/search/` |
-| Reciprocal Rank Fusion | Merges the meaning and keyword result lists into one ranking | `core/search/` |
-| Re-ranking | Re-scores the merged top passages against the question | `core/search/` |
-| Answer step | Builds a prompt from the best passages and asks the model for an answer | `core/answer/` |
-| Default retrieval settings | Passage size 512 with 64 overlap, how many passages each step keeps, RRF constant 60 | `core/settings.py` |
+| Dense (meaning) search | Finds passages whose meaning is close to the question, using a FAISS index of embeddings | `rag/search/` |
+| Keyword search (BM25) | Finds passages that share the exact words of the question | `rag/search/` |
+| Reciprocal Rank Fusion | Merges the meaning and keyword result lists into one ranking | `rag/search/` |
+| Re-ranking | Re-scores the merged top passages against the question | `rag/search/` |
+| Answer step | Builds a prompt from the best passages and asks the model for an answer | `rag/answer/` |
+| Default retrieval settings | Passage size 512 with 64 overlap, how many passages each step keeps, RRF constant 60 | `rag/settings.py` |
 | Compare mode idea | Run the same question under different settings and compare | reused by the evals harness |
 
 ## From earlier reference projects (by feature, not by repo)

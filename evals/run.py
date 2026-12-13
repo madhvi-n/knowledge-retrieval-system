@@ -21,16 +21,16 @@ from typing import Any
 
 import yaml
 
-from core.answer import DEFAULT_SYSTEM_PROMPT, Done, Turn, answer_stream
-from core.pipeline import index_pages
-from core.providers import get_provider
-from core.providers.base import ModelProvider
-from core.rerank import select_passages
-from core.search.base import SearchBackend
-from core.search.local import LocalBackend
-from core.settings import RetrievalSettings
 from evals import corpus, metrics, report
 from evals.judge import HeuristicJudge, Judge, JudgeError, ModelJudge, Verdict
+from rag.answer import DEFAULT_SYSTEM_PROMPT, Done, Turn, answer_stream
+from rag.pipeline import index_pages
+from rag.providers import get_provider
+from rag.providers.base import ModelProvider
+from rag.rerank import select_passages
+from rag.search.base import SearchBackend
+from rag.search.local import LocalBackend
+from rag.settings import RetrievalSettings
 
 HERE = Path(__file__).parent
 SWEEP_STEPS = [i / 100 for i in range(0, 100)]

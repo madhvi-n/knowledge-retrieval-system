@@ -5,8 +5,8 @@ import pytest
 from api.config import Settings
 from api.models import ModelHub
 from api.settings_store import SettingsError, answer_model_for, validate
-from core.providers.anthropic import AnthropicProvider
-from core.providers.huggingface import HuggingFaceProvider
+from rag.providers.anthropic import AnthropicProvider
+from rag.providers.huggingface import HuggingFaceProvider
 
 
 def sse(*events: str) -> bytes:

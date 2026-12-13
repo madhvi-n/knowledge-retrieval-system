@@ -1,7 +1,7 @@
 import pytest
 
-from core.chunking import MIN_TOKENS, chunk_pages, chunk_text, count_tokens
 from core.parsing.basic import read_pages
+from rag.chunking import MIN_TOKENS, chunk_pages, chunk_text, count_tokens
 from tests.helpers import FIXTURE_PDF
 
 

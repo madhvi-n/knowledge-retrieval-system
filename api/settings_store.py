@@ -11,9 +11,9 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from core.answer import DEFAULT_SYSTEM_PROMPT
-from core.settings import RetrievalSettings
 from db.models import SettingsHistory
+from rag.answer import DEFAULT_SYSTEM_PROMPT
+from rag.settings import RetrievalSettings
 
 CACHE_SECONDS = 5.0
 MAX_PROMPT_CHARS = 4000

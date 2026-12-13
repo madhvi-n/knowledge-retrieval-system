@@ -10,8 +10,8 @@ from collections.abc import Iterator, Sequence
 
 import numpy as np
 
-from core.providers.base import ModelProvider
-from core.search.base import Vector
+from rag.providers.base import ModelProvider
+from rag.search.base import Vector
 
 _WORD = re.compile(r"[a-z0-9]+")
 _PASSAGE = re.compile(r"^\[(\d+)\] [^\n]*\n<<<(PASSAGE-\w+)\n(.*?)\n\2>>>", re.M | re.S)

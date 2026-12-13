@@ -24,7 +24,7 @@ jobs:
       - run: pip install --require-hashes -r requirements.txt -r requirements-dev.txt
       - run: ruff check .
       - run: ruff format --check .
-      - run: mypy api db core worker evals
+      - run: mypy api db core rag worker evals
       - run: pytest -q
       - run: pip-audit --require-hashes -r requirements.txt
 

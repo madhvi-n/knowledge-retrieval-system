@@ -2,8 +2,8 @@
 
 from collections.abc import Sequence
 
-from core.answer import Turn, _defence
-from core.providers.base import ModelProvider
+from rag.answer import Turn, _defence
+from rag.providers.base import ModelProvider
 
 SUMMARY_SYSTEM = (
     "Summarise the conversation below in under 120 words. Keep names, numbers and what the user is "

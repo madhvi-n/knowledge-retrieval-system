@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from core.search.base import SearchHit, Vector
+from rag.search.base import SearchHit, Vector
 
 
 def select_passages(

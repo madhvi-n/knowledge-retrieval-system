@@ -7,8 +7,8 @@ from typing import Any
 
 import httpx
 
-from core.providers.base import ModelProvider
-from core.search.base import Vector
+from rag.providers.base import ModelProvider
+from rag.search.base import Vector
 
 API_URL = "https://api.anthropic.com/v1/messages"
 API_VERSION = "2023-06-01"

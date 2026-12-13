@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from core.providers.fake import FakeProvider
+from rag.providers.fake import FakeProvider
 from tests.api.conftest import Actor
 
 

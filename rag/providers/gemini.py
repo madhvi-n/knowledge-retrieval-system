@@ -4,8 +4,8 @@ from typing import Any
 
 import numpy as np
 
-from core.providers.base import ModelProvider
-from core.search.base import Vector
+from rag.providers.base import ModelProvider
+from rag.search.base import Vector
 
 EMBED_BATCH = 32
 

@@ -140,7 +140,7 @@ None found.
 ## Suggestions
 
 ### S1. Remove the dead `DEV_LOGIN` setting
-- **Where:** [api/config.py:16,120](../../api/config.py#L16); no other code reads it (searched `api`, `core`, `worker`, `db`).
+- **Where:** [api/config.py:16,120](../../api/config.py#L16); no other code reads it (searched `api`, `core`, `rag`, `worker`, `db`).
 - **Why:** A flag named like an auth bypass that does nothing invites a future one that does. Delete it, or add a test that fails if anything reads it.
 - **Status:** OPEN.
 

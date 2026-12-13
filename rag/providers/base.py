@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Iterator, Sequence
 
-from core.search.base import Vector
+from rag.search.base import Vector
 
 
 class ModelProvider(ABC):

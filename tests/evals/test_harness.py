@@ -7,12 +7,12 @@ from typing import Any
 
 import pytest
 
-from core.providers.fake import FakeProvider
-from core.search.base import SearchHit, Vector
-from core.search.local import LocalBackend
 from evals import corpus, report
 from evals.judge import HeuristicJudge, Judge, JudgeError, Verdict
 from evals.run import evaluate, load_thresholds, main
+from rag.providers.fake import FakeProvider
+from rag.search.base import SearchHit, Vector
+from rag.search.local import LocalBackend
 
 CONFIG: dict[str, Any] = json.loads((Path(__file__).parents[2] / "evals/configs/fake.json").read_text())
 # The stand-in embedder can't tell answerable from unanswerable questions, so abstention is not gated here.

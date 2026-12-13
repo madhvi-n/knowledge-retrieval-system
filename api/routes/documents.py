@@ -15,8 +15,8 @@ from api.deps import Db, Editor, Reader, client_ip, now_utc
 from core.files import FileNotInStore, FileStore
 from core.parsing.detect import Detected, clean_filename, detect
 from core.parsing.errors import UnsupportedFile
-from core.passages import overlap_length, running_header_length
 from db.models import Chunk, Document, DocumentVersion, IngestionJob, User
+from rag.passages import overlap_length, running_header_length
 
 router = APIRouter()
 

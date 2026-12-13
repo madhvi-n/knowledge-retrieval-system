@@ -15,11 +15,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from api.config import Settings
 from api.index import IndexView, LocalFileIndex
 from core.files import FileStore, LocalFileStore
-from core.search.azure_search import AzureSearchBackend
-from core.search.base import SearchBackend
-from core.search.local import LocalBackend
 from db.models import Chunk, Document, DocumentVersion, IngestionJob
 from db.queue import JobQueue, PostgresJobQueue
+from rag.search.azure_search import AzureSearchBackend
+from rag.search.base import SearchBackend
+from rag.search.local import LocalBackend
 
 TOKEN_CACHE_SECONDS = 2.0
 

@@ -2,10 +2,10 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from core.rerank import select_passages
-from core.search.base import SearchHit
-from core.search.fusion import reciprocal_rank_fusion
-from core.settings import RetrievalSettings
+from rag.rerank import select_passages
+from rag.search.base import SearchHit
+from rag.search.fusion import reciprocal_rank_fusion
+from rag.settings import RetrievalSettings
 from tests.helpers import make_chunk
 
 
