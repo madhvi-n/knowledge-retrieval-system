@@ -1,4 +1,4 @@
 # False positive: a Claude model name (claude-haiku-...) sits next to the word "key" in a sentence in docs/decisions.md.
-7e269ece53669b1d1f1916edf6ef1955272bfe67:docs/decisions.md:generic-api-key:128
+111dfe1fbd9a6a97db5cc532a430ad4308989c55:docs/decisions.md:generic-api-key:128
 # False positive: the id of Azure's built-in 'Key Vault Secrets User' role, which is public documentation, not a secret.
-1f5589194a01b59e5529c828cd68f0298d3c8f02:infra/modules/keyvault.bicep:generic-api-key:11
+d310b05eb632cbce7d66f2d66895353afbb4ce5a:infra/modules/keyvault.bicep:generic-api-key:11
