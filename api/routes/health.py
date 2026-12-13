@@ -2,6 +2,8 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
+from core.parsing.detect import SUPPORTED_TEXT
+
 router = APIRouter()
 
 
@@ -20,4 +22,6 @@ def public_config(request: Request) -> dict[str, Any]:
         "analytics": analytics,
         "organisation": cfg.organisation_name or None,
         "contact": cfg.cookie_policy_contact or None,
+        "policy": {"version": cfg.cookie_policy_version, "updated": cfg.cookie_policy_updated or None},
+        "uploads": {"max_files": cfg.max_files_per_upload, "max_mb": cfg.max_upload_mb, "supported": SUPPORTED_TEXT},
     }

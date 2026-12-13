@@ -57,6 +57,8 @@ export async function mockApi(page: Page, opts: Options = {}): Promise<Calls> {
         analytics: opts.analytics ? { key: "phc_test_key", host: "https://posthog.test" } : null,
         organisation: opts.analytics ? "Example Ltd" : null,
         contact: opts.analytics ? "privacy@example.com" : null,
+        policy: { version: 1, updated: "12 December 2026" },
+        uploads: { max_files: 20, max_mb: 25, supported: "PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), HTML, Markdown and plain text" },
       });
     }
     if (path === "/me") return signedIn ? json(route, me()) : json(route, { detail: "Sign in to continue." }, 401);

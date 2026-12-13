@@ -18,7 +18,8 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../../api/client";
 import type { DocRow, JobRow } from "../../api/types";
-import { MAX_FILES, MAX_MB, replaceFile, uploadFiles } from "../../api/upload";
+import { replaceFile, uploadFiles } from "../../api/upload";
+import { usePrivacy } from "../../privacy";
 import { useAuth } from "../../auth";
 import { Dialog } from "../../components/Dialog";
 import { formatWhen, STAGE_LABEL, typeLabel } from "../../format";
@@ -35,7 +36,6 @@ const TYPE_ICON: Record<string, typeof IconFile> = {
   Markdown: IconFileText,
   Text: IconFileText,
 };
-const SUPPORTED = "PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), HTML, Markdown and text files";
 const STATUS_LABEL = { queued: "Queued", processing: "Processing", ready: "Ready", failed: "Failed" };
 
 type SortKey = "name" | "pages" | "chunks" | "status" | "updated_at";
@@ -49,6 +49,10 @@ interface Upload {
 let uploadId = 0;
 
 export function Documents() {
+  const { uploads: limits } = usePrivacy();
+  const MAX_FILES = limits.max_files || 1; // the server's limits; 1 only until they have loaded
+  const MAX_MB = limits.max_mb;
+  const SUPPORTED = limits.supported;
   useTitle("Documents");
   const { me } = useAuth();
   const [params, setParams] = useSearchParams();

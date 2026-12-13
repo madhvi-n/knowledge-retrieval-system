@@ -9,7 +9,7 @@ vi.mock("./api/client", () => ({ api: vi.fn() }));
 import { api } from "./api/client";
 import { configure, forget, resetForTests, running, track } from "./analytics";
 import { CookieBanner } from "./components/CookieBanner";
-import { getChoice, POLICY_VERSION, setChoice } from "./consent";
+import { getChoice, setChoice, setPolicyVersion } from "./consent";
 import { Cookies } from "./pages/Cookies";
 import { PrivacyProvider } from "./privacy";
 
@@ -23,6 +23,7 @@ beforeEach(() => {
   posthog.opt_out_capturing.mockClear();
   posthog.reset.mockClear();
   resetForTests();
+  setPolicyVersion(1);
 });
 afterEach(cleanup);
 
@@ -38,14 +39,14 @@ describe("consent", () => {
   });
 
   test("a choice made under an older policy is asked again", () => {
-    localStorage.setItem("retriv.cookie-choice", JSON.stringify({ choice: "granted", version: POLICY_VERSION - 1 }));
+    localStorage.setItem("retriv.cookie-choice", JSON.stringify({ choice: "granted", version: 0 }));
     expect(getChoice()).toBeNull();
   });
 
   test("garbage in storage is treated as no choice", () => {
     localStorage.setItem("retriv.cookie-choice", "not json");
     expect(getChoice()).toBeNull();
-    localStorage.setItem("retriv.cookie-choice", JSON.stringify({ choice: "maybe", version: POLICY_VERSION }));
+    localStorage.setItem("retriv.cookie-choice", JSON.stringify({ choice: "maybe", version: 1 }));
     expect(getChoice()).toBeNull();
   });
 });
@@ -146,11 +147,12 @@ describe("analytics", () => {
 function wrap(ui: React.ReactElement, path = "/ask") {
   return render(<MemoryRouter initialEntries={[path]}><PrivacyProvider>{ui}</PrivacyProvider></MemoryRouter>);
 }
-const configured = { analytics: CONFIG, organisation: "Example Ltd", contact: "privacy@example.com" };
+const policy = { version: 1, updated: "12 December 2026" };
+const configured = { analytics: CONFIG, organisation: "Example Ltd", contact: "privacy@example.com", policy };
 
 describe("the banner", () => {
   test("is hidden when analytics is not configured", async () => {
-    vi.mocked(api).mockResolvedValue({ analytics: null, organisation: null, contact: null });
+    vi.mocked(api).mockResolvedValue({ analytics: null, organisation: null, contact: null, policy });
     wrap(<CookieBanner />);
     await settle();
     expect(screen.queryByRole("region", { name: /analytics cookies/i })).toBeNull();
@@ -215,7 +217,7 @@ describe("the policy page", () => {
   });
 
   test("says plainly when there is no analytics and nothing to choose", async () => {
-    vi.mocked(api).mockResolvedValue({ analytics: null, organisation: null, contact: null });
+    vi.mocked(api).mockResolvedValue({ analytics: null, organisation: null, contact: null, policy });
     wrap(<Cookies />, "/cookies");
     await settle();
     expect(screen.getByText(/does not use analytics cookies/)).toBeTruthy();

@@ -3,9 +3,13 @@ import { useSyncExternalStore } from "react";
 /** The person's cookie choice, kept in this browser. Nothing about it is sent to the server. */
 export type Choice = "granted" | "declined";
 
-/** Bump when the policy changes in a way people should be asked about again. */
-export const POLICY_VERSION = 1;
-export const POLICY_UPDATED = "12 December 2026";
+/** The policy version comes from the server (it is raised there when people should be asked again). */
+let policyVersion: number | null = null;
+export function setPolicyVersion(version: number): void {
+  if (policyVersion === version) return;
+  policyVersion = version;
+  listeners.forEach((l) => l());
+}
 
 const KEY = "retriv.cookie-choice";
 const listeners = new Set<() => void>();
@@ -18,7 +22,7 @@ function read(): Choice | null {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
     const stored = JSON.parse(raw) as { choice?: string; version?: number };
-    if (stored.version !== POLICY_VERSION) return null; // an older policy: ask again
+    if (policyVersion === null || stored.version !== policyVersion) return null; // none until the server says which version is current; // an older policy: ask again
     return stored.choice === "granted" || stored.choice === "declined" ? stored.choice : null;
   } catch {
     return null; // unreadable: treat as no choice
@@ -32,7 +36,7 @@ export function getChoice(): Choice | null {
 export function setChoice(choice: Choice | null): void {
   try {
     if (choice === null) localStorage.removeItem(KEY);
-    else localStorage.setItem(KEY, JSON.stringify({ choice, version: POLICY_VERSION, at: new Date().toISOString() }));
+    else localStorage.setItem(KEY, JSON.stringify({ choice, version: policyVersion, at: new Date().toISOString() }));
     storageBlocked = false;
   } catch {
     // Private window or blocked storage: the choice lasts until the page closes.

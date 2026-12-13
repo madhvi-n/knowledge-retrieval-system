@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     posthog_key: str = ""  # the project API key (it is public by design, sent to every browser)
     posthog_host: str = "https://eu.i.posthog.com"
     organisation_name: str = ""  # shown in the cookie policy as who is responsible
+    cookie_policy_version: int = 1  # raise it when the policy changes, so everyone is asked again
+    cookie_policy_updated: str = ""  # shown on the cookie policy page, for example "12 December 2026"
     cookie_policy_contact: str = ""  # an email address or a sentence about who to ask
     # Per-user limits (0 turns one off).
     questions_per_minute: int = 20

@@ -300,12 +300,18 @@ def test_the_interactive_docs_exist_in_development_and_not_in_production(
 def test_the_public_config_needs_no_sign_in_and_shows_analytics_only_when_configured(make_world: Any) -> None:
     off: World = make_world()
     body = off.browser().get("/public-config").json()
-    assert body == {"analytics": None, "organisation": None, "contact": None}
+    assert body["analytics"] is None and body["organisation"] is None and body["contact"] is None
+    assert body["uploads"]["max_files"] == off.app.state.settings.max_files_per_upload  # limits come from the server
+    assert body["uploads"]["max_mb"] == off.app.state.settings.max_upload_mb
+    assert "PDF" in body["uploads"]["supported"]
+    assert body["policy"] == {"version": 1, "updated": None}
     on: World = make_world(
         posthog_key="phc_test_public_project_key",
         posthog_host="https://eu.i.posthog.com/",
         organisation_name="Example Ltd",
         cookie_policy_contact="privacy@example.com",
+        cookie_policy_version=3,
+        cookie_policy_updated="1 January 2027",
     )
     r = on.browser().get("/public-config")
     assert r.status_code == 200
@@ -313,5 +319,7 @@ def test_the_public_config_needs_no_sign_in_and_shows_analytics_only_when_config
         "analytics": {"key": "phc_test_public_project_key", "host": "https://eu.i.posthog.com"},
         "organisation": "Example Ltd",
         "contact": "privacy@example.com",
+        "policy": {"version": 3, "updated": "1 January 2027"},
+        "uploads": r.json()["uploads"],
     }
     assert "secret" not in r.text.lower() and "database" not in r.text.lower()  # no other setting leaks into it

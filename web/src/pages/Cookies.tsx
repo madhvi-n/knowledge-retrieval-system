@@ -1,13 +1,13 @@
 import { Link } from "react-router-dom";
 
-import { POLICY_UPDATED, setChoice, useChoice } from "../consent";
+import { setChoice, useChoice } from "../consent";
 import { usePrivacy } from "../privacy";
 import { useTitle } from "../title";
 
 /** The cookie policy. Public, so it can be read before signing in. */
 export function Cookies() {
   useTitle("Cookie policy");
-  const { analytics, organisation, contact } = usePrivacy();
+  const { analytics, organisation, contact, policy } = usePrivacy();
   const choice = useChoice();
   const where = analytics ? new URL(analytics.host).hostname : null;
 
@@ -15,7 +15,7 @@ export function Cookies() {
     <div className="page-pad policy">
       <p><Link to="/login">← Back to Retriv</Link></p>
       <h1>Cookie policy</h1>
-      <p className="muted">Last updated {POLICY_UPDATED}</p>
+      <p className="muted">{policy.updated && `Last updated ${policy.updated}`}</p>
       <p>
         Cookies are small files a website stores in your browser. Retriv uses as few as it can. This page says which,
         why, for how long, and how to change your mind.
