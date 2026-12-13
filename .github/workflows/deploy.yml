@@ -8,10 +8,11 @@ name: deploy
 # `production` environments; the variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
 # AZURE_RESOURCE_GROUP, WEB_ORIGIN and WEB_HOST on each environment; the environment secret POSTGRES_ADMIN_PASSWORD;
 # and required reviewers on `production`.
+#
+# NOTE: this targets Azure Container Apps, which has never been set up for this project, so it only runs by hand.
+# The deployment that is in use is deploy-vm.yml (the shared VM).
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   id-token: write # the OIDC token Azure exchanges for access

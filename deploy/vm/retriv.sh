@@ -19,7 +19,13 @@ flock -n 9 || { echo "another deploy or rollback is running" >&2; exit 1; }
 
 read_state() { if [ -s "$STATE/$1" ]; then cat "$STATE/$1"; fi; }
 write_state() { printf '%s\n' "$2" >"$STATE/$1.tmp" && mv "$STATE/$1.tmp" "$STATE/$1"; }
-compose() { (cd "$1/deploy/vm" && sudo docker compose --env-file "$ROOT/.env" "${@:2}"); }
+# A release from the GitHub Actions deploy has a release.env naming the images CI built; one from the laptop set-up
+# has none and is built here.
+compose() {
+  local args=(--env-file "$ROOT/.env")
+  [ -f "$1/release.env" ] && args+=(--env-file "$1/release.env")
+  (cd "$1/deploy/vm" 2>/dev/null || cd "$1" && sudo docker compose "${args[@]}" "${@:2}")
+}
 
 wait_healthy() {
   local release="$1" deadline=$((SECONDS + HEALTH_TIMEOUT)) id status
@@ -38,7 +44,12 @@ wait_healthy() {
 start() {
   if [ ! -f "$ROOT/.env" ] && [ -f "$ROOT/deploy/vm/.env" ]; then cp -p "$ROOT/deploy/vm/.env" "$ROOT/.env"; fi
   ln -sf "$ROOT/.env" "$1/deploy/vm/.env"
-  compose "$1" up -d --build --remove-orphans api worker web postgres redis
+  if [ -f "$1/release.env" ]; then
+    compose "$1" pull --quiet api web  # the worker uses the API image
+    compose "$1" up -d --remove-orphans api worker web postgres redis
+  else
+    compose "$1" up -d --build --remove-orphans api worker web postgres redis
+  fi
 }
 
 case "${1:-status}" in
@@ -51,7 +62,7 @@ case "${1:-status}" in
       [ -n "$current" ] && [ "$current" != "$new" ] && write_state previous "$current"
       write_state current "$new"
       printf '%s\tdeploy\t%s\tok\n' "$(date -u +%FT%TZ)" "$(basename "$new")" >>"$STATE/history.log"
-      ls -1dt "$ROOT"/releases/* | tail -n +6 | grep -vxF -e "$new" -e "$current" | xargs -r rm -rf  # keep the last five
+      { ls -1dt "$ROOT"/releases/* | tail -n +6 | grep -vxF -e "$new" -e "$current" | xargs -r rm -rf; } || true  # keep the last five
       echo "deployed $(basename "$new")"
     else
       compose "$new" logs --no-color --tail 60 api >&2 || true

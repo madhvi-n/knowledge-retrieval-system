@@ -1,10 +1,12 @@
 name: deploy-vm
 
-# Deploys Retriv to the shared Azure VM, into its own folder and its own Compose project, so another app on the same
-# machine is never touched. Runs by itself after CI passes on main, or by hand (action: deploy or rollback).
-# GitHub signs in to Azure with OIDC and reaches the VM with `az ssh vm`, as the another-app pipeline does; no cloud
-# secret is stored here. One-time setup (a federated credential on an Entra app that may sign in to this one VM) is
-# in docs/vm-deploy.md. The repository variables below must exist, otherwise the job stops before doing anything.
+# Containerises Retriv in CI and deploys the exact images to the shared Azure VM:
+#   1. build  - build the API and web images once, scan them, push them to the GitHub container registry (GHCR)
+#               and record their digests.
+#   2. deploy - sign in to Azure with OIDC (no stored cloud secret), reach the VM with `az ssh vm`, hand it the
+#               digests, and let retriv.sh pull them, start them, wait for health and go back on failure.
+# It runs by itself after CI passes on main, or by hand (action: deploy or rollback). It only ever touches the
+# ~/retriv folder and the retriv Compose project on the VM. Setup: docs/vm-deploy.md.
 on:
   workflow_run:
     workflows: [ci]
@@ -18,49 +20,153 @@ on:
         default: deploy
 
 permissions:
-  id-token: write
   contents: read
 
 concurrency:
   group: deploy-vm
   cancel-in-progress: false
 
+env:
+  VM_FOLDER: retriv
+
 jobs:
-  vm:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+  build:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.action == 'deploy') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    environment: vm
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      api: ${{ steps.digests.outputs.api }}
+      web: ${{ steps.digests.outputs.web }}
+      sha: ${{ steps.digests.outputs.sha }}
     env:
-      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
-      VM: ${{ vars.AZURE_VM_NAME }}
-      DIR: retriv
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.SHA }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push the API image (also runs the worker)
+        id: api
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/madhvi-n/retriv-api:${{ env.SHA }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+      - name: Build and push the web image
+        id: web
+        uses: docker/build-push-action@v6
+        with:
+          context: web
+          push: true
+          tags: ghcr.io/madhvi-n/retriv-web:${{ env.SHA }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+      - name: Scan the API image (fixable critical issues fail the deploy)
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ghcr.io/madhvi-n/retriv-api@${{ steps.api.outputs.digest }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Scan the web image
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ghcr.io/madhvi-n/retriv-web@${{ steps.web.outputs.digest }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Record the digests
+        id: digests
+        run: |
+          {
+            echo "api=ghcr.io/madhvi-n/retriv-api@${{ steps.api.outputs.digest }}"
+            echo "web=ghcr.io/madhvi-n/retriv-web@${{ steps.web.outputs.digest }}"
+            echo "sha=${SHA}"
+          } >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: vm
+    permissions:
+      id-token: write # the OIDC token Azure exchanges for access
+      contents: read
+    env:
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      VM: ${{ vars.AZURE_VM_NAME }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
       - uses: azure/login@v2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Install the az ssh extension
-        run: az extension add --name ssh --yes
-      - name: Run on the VM
+      - run: az extension add --name ssh --yes
+      - name: Hand the images to the VM and start them
         env:
-          ACTION: ${{ inputs.action || 'deploy' }}
+          API_IMAGE: ${{ needs.build.outputs.api }}
+          WEB_IMAGE: ${{ needs.build.outputs.web }}
+          RELEASE: ${{ needs.build.outputs.sha }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
         run: |
-          ssh_vm() { az ssh vm -g "$RG" -n "$VM" --local-user "${VM_USER:-azureuser}" -- "$@"; }
-          if [ "$ACTION" = "rollback" ]; then
-            ssh_vm "cd ~/$DIR && ./retriv.sh rollback"
-            exit 0
-          fi
-          release="releases/${SHA:0:12}"
-          tar --exclude=.git --exclude=node_modules --exclude=web/.deploy --exclude=docs/images --exclude=evals -czf /tmp/src.tgz .
-          ssh_vm "mkdir -p ~/$DIR/$release" < /dev/null
-          ssh_vm "tar -xzf - -C ~/$DIR/$release && cp ~/$DIR/$release/deploy/vm/retriv.sh ~/$DIR/retriv.sh && chmod +x ~/$DIR/retriv.sh" < /tmp/src.tgz
-          ssh_vm "cd ~/$DIR && ./retriv.sh deploy \$PWD/$release"
-      - name: Check it answers (through the VM, since the app is not public)
-        run: |
-          az ssh vm -g "$RG" -n "$VM" --local-user "${VM_USER:-azureuser}" -- \
-            "curl -fsS http://127.0.0.1:8081/api/health"
+          rel="releases/${RELEASE:0:12}"
+          # Only the Compose file and the scripts travel; the code is already inside the images.
+          tar -czf /tmp/release.tgz deploy/vm/docker-compose.yml deploy/vm/Caddyfile deploy/vm/retriv.sh
+          {
+            echo "API_IMAGE=$API_IMAGE"
+            echo "WEB_IMAGE=$WEB_IMAGE"
+          } > /tmp/release.env
+          ssh_vm() { az ssh vm -g "$RG" -n "$VM" -- "$@"; }
+          ssh_vm "mkdir -p ~/$VM_FOLDER/$rel" < /dev/null
+          ssh_vm "tar -xzf - -C ~/$VM_FOLDER/$rel && cp ~/$VM_FOLDER/$rel/deploy/vm/retriv.sh ~/$VM_FOLDER/retriv.sh && chmod +x ~/$VM_FOLDER/retriv.sh" < /tmp/release.tgz
+          ssh_vm "cat > ~/$VM_FOLDER/$rel/release.env" < /tmp/release.env
+          # The registry is private. This job's own token (valid only while the job runs) lets the VM pull, and is
+          # forgotten again straight after.
+          printf '%s' "$REGISTRY_TOKEN" | ssh_vm "sudo docker login ghcr.io -u $REGISTRY_USER --password-stdin >/dev/null"
+          status=0
+          ssh_vm "cd ~/$VM_FOLDER && ./retriv.sh deploy \$PWD/$rel" || status=$?
+          ssh_vm "sudo docker logout ghcr.io >/dev/null" < /dev/null || true
+          exit $status
+      - name: Check it answers
+        run: az ssh vm -g "$RG" -n "$VM" -- "curl -fsS http://127.0.0.1:8081/api/health"
+
+  rollback:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback'
+    runs-on: ubuntu-latest
+    environment: vm
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      VM: ${{ vars.AZURE_VM_NAME }}
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: az extension add --name ssh --yes
+      - name: Start the previous release (its images are still on the VM)
+        run: az ssh vm -g "$RG" -n "$VM" -- "cd ~/$VM_FOLDER && ./retriv.sh rollback"
