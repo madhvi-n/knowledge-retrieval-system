@@ -117,7 +117,7 @@ mv .env.new .env; chmod 600 .env; echo "no Claude key given: answers use the off
     mkdirSync(SECRETS_DIR, { recursive: true });
     if (!existsSync(PASSWORD_FILE)) writeFileSync(PASSWORD_FILE, `${randomBytes(18).toString("base64url")} Retriv-${randomBytes(3).toString("hex")}`, { mode: 0o600 });
     const password = readFileSync(PASSWORD_FILE, "utf8").trim();
-    const r = await onVmWithInput(`${compose} exec -T api python -m api.users create-admin --email '${ADMIN_EMAIL}' --name 'Madhvi Admin' --password-stdin`, password, { timeoutMs: 3 * 60_000 });
+    const r = await onVmWithInput(`${compose} exec -T api python -m api.users create-admin --email '${ADMIN_EMAIL}' --name 'Deploy Admin' --password-stdin`, password, { timeoutMs: 3 * 60_000 });
     const text = r.out + r.err;
     expect(text.includes("Created admin") || text.includes("already exists"), text).toBe(true);
     expect(text).not.toContain(password);

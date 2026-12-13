@@ -13,6 +13,7 @@ SCRIPT = Path(__file__).parents[2] / "deploy" / "vm" / "retriv.sh"
 DOCKER = r"""#!/usr/bin/env bash
 args="$*"
 echo "$args" >>"$STUB_LOG"
+echo "project:$COMPOSE_PROJECT_NAME" >>"$STUB_LOG"
 case "$args" in
   *"ps -q "*) echo cid ;;
   "inspect -f {{.State.Status}}"*) echo "${WORKER_STATE:-running}" ;;
@@ -152,3 +153,21 @@ def test_a_missing_redis_password_is_generated_privately_and_once(vm: Path) -> N
     assert env.count("REDIS_PASSWORD=") == 1 and len(env.split("REDIS_PASSWORD=")[1].strip()) == 48
     run(vm, "deploy", str(release(vm, "two")))  # a second deploy keeps it
     assert (vm / ".env").read_text() == env
+
+
+def test_the_compose_project_is_neutral_by_default_and_follows_an_existing_env(vm: Path) -> None:
+    run(vm, "deploy", str(release(vm, "one")))
+    assert "project:retriv" in log(vm)
+    assert not [line for line in log(vm) if line.startswith("project:") and line != "project:retriv"]
+
+
+def test_an_existing_deployments_project_name_in_its_env_is_kept(vm: Path) -> None:
+    (vm / ".env").write_text("POSTGRES_PASSWORD=x\nCOMPOSE_PROJECT_NAME=older-name\n")
+    run(vm, "deploy", str(release(vm, "one")))
+    assert "project:older-name" in log(vm) and "project:retriv" not in log(vm)
+
+
+def test_the_environment_overrides_the_project_name(vm: Path) -> None:
+    (vm / ".env").write_text("POSTGRES_PASSWORD=x\nCOMPOSE_PROJECT_NAME=older-name\n")
+    run(vm, "deploy", str(release(vm, "one")), COMPOSE_PROJECT_NAME="from-the-shell")
+    assert "project:from-the-shell" in log(vm) and "project:older-name" not in log(vm)

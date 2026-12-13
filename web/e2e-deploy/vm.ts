@@ -2,14 +2,16 @@ import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 
 /** Where things go. Everything lives in FOLDER in the signed-in user's home on the VM, under its own project name. */
-export const RESOURCE_GROUP = "<resource-group>";
-export const VM_NAME = "<vm-name>";
+export const RESOURCE_GROUP = process.env.DEPLOY_RESOURCE_GROUP ?? "";
+export const VM_NAME = process.env.DEPLOY_VM_NAME ?? "";
 export const FOLDER = process.env.DEPLOY_FOLDER ?? "retriv";
 export const PROJECT = process.env.COMPOSE_PROJECT_NAME ?? "retriv";
 export const VM_PORT = 8081; // on the VM's loopback only
 export const TUNNEL_PORT = 18081; // on this machine
 export const REPO_ROOT = resolve(import.meta.dirname, "../..");
 
+if (!RESOURCE_GROUP || !VM_NAME) throw new Error("set DEPLOY_RESOURCE_GROUP and DEPLOY_VM_NAME to the Azure resource group and VM to deploy to");
+if (!/^[A-Za-z0-9._()-]+$/.test(RESOURCE_GROUP) || !/^[A-Za-z0-9._-]+$/.test(VM_NAME)) throw new Error("unsafe resource group or VM name");
 if (!/^[A-Za-z0-9._-]+$/.test(FOLDER) || !/^[a-z0-9][a-z0-9_-]*$/.test(PROJECT)) throw new Error("unsafe folder or project name");
 
 const sshArgs = (remote: string[], options: string[] = []) => [

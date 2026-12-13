@@ -1,4 +1,4 @@
-# Automatic HTTPS (Let's Encrypt) for the address in SITE_ADDRESS, for example <your-domain>.
+# Automatic HTTPS (Let's Encrypt) for the address in SITE_ADDRESS, for example retriv.example.com.
 # The web container already proxies /api to the API, so everything goes to it.
 {$SITE_ADDRESS} {
 	encode gzip

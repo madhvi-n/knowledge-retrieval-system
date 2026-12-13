@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Release helper for the Retriv stack on the shared VM. Lives in ~/retriv and touches only this project's
-# own Compose project (retriv); it never looks at, stops or restarts any other app on the machine.
+# Release helper for the Retriv stack on the shared VM. Lives in the folder you deploy into and touches only this project's
+# own Compose project (COMPOSE_PROJECT_NAME, default retriv); it never looks at, stops or restarts any other app on the machine.
 #
 #   retriv.sh deploy <release-dir>   build and start that release; go back to the previous one if it is not healthy
 #   retriv.sh rollback               start the previous release again (data is kept)
@@ -19,7 +19,11 @@ HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-300}"
 WORKER_SETTLE="${WORKER_SETTLE:-5}" # seconds to let the worker prove it does not crash before calling a release good
 BACKUP_DIR="${BACKUP_DIR:-$ROOT/backups}"
 KEEP_BACKUPS="${KEEP_BACKUPS:-7}"
-export COMPOSE_PROJECT_NAME=retriv
+# The Compose project name: from the environment, else from the .env (a VM set up earlier keeps its name), else `retriv`.
+if [ -z "${COMPOSE_PROJECT_NAME:-}" ]; then
+  COMPOSE_PROJECT_NAME="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$ROOT/.env" "$ROOT/deploy/vm/.env" 2>/dev/null | head -n 1 | tr -d '"' || true)"
+fi
+export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-retriv}"
 mkdir -p "$STATE"
 exec 9>"$STATE/.lock"
 flock -n 9 || { echo "another deploy or rollback is running" >&2; exit 1; }

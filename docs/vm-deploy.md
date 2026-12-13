@@ -1,14 +1,14 @@
 # Deploying Retriv to the shared Azure VM
 
-Retriv runs on `<vm-name>` in its own folder (`~/<username>`) and its own Compose project
-(`retriv`). Another app (another-app) lives on the same machine and owns ports 80 and 443. Nothing here stops,
-restarts or reads it. Retriv listens only on the VM's loopback port 8081, so you reach it through an SSH tunnel.
+Retriv runs on the shared Azure VM `<vm-name>` (resource group `<resource-group>`) in its own folder (`~/<folder>`,
+default `retriv`) and its own Compose project (`retriv` unless `COMPOSE_PROJECT_NAME` says otherwise). Other apps may
+live on the same machine and own ports 80 and 443. Nothing here stops, restarts or reads them. Retriv listens only on the VM's loopback port 8081, so you reach it through an SSH tunnel.
 
 ## Status: verified
 
 The Playwright deployment ran end to end against the VM: 11 of 11 steps passed, including the browser checks through
 the SSH tunnel (sign-in, every admin page against the real API, upload, processing, a streamed answer with a cited
-source, security headers, no browser errors) and a final check that another-app's containers were exactly as before.
+source, security headers, no browser errors) and a final check that the other apps' containers were exactly as before.
 The GitHub Actions path (`deploy-vm.yml`, `retriv.sh`, images from GHCR) is written and passes `actionlint` but **has not run yet**: it needs the Azure
 sign-in below. Answers use the offline stand-in model until `ANTHROPIC_API_KEY` is given.
 
@@ -25,15 +25,27 @@ sign-in below. Answers use the offline stand-in model until `ANTHROPIC_API_KEY` 
 Containers (project `retriv`): `api`, `worker`, `web` (127.0.0.1:8081), `postgres`, `redis`. Data lives in the
 Docker volumes `appdata` and `pgdata`. Check with `sudo docker compose -p retriv ps` in `deploy/vm`.
 
-## How it compares with another-app's deployment
+## Sharing the VM
 
-| | another-app | Retriv |
+Retriv is one tenant of a machine other apps use. It keeps to its own folder and Compose project, publishes only
+127.0.0.1:8081 (no ports 80 or 443), and `retriv.sh` and the Playwright set-up touch only containers of that project.
+Rollback starts the previous release (data is never changed, because migrations are additive); each deploy also takes a backup.
+
+## Settings you provide
+
+Nothing about your Azure subscription, machine or people is written into the repository. You supply it as variables:
+
+| Where | Name | Meaning |
 | --- | --- | --- |
-| Transport | OIDC sign-in, `az ssh vm` | Same |
-| Release unit | Image by digest from GHCR | The same: API and web images built in CI, pushed to GHCR, deployed by digest |
-| Rollback | `another-app.sh` restores previous image and data snapshot | `retriv.sh` starts the previous release; data is never changed, because migrations are additive |
-| Public access | Own Caddy on 80/443 | None by default (SSH tunnel); ports 80/443 are another-app's |
-| Where to look | `/opt/another-app` | `~/<username>` |
+| Playwright deploy (environment) | `DEPLOY_RESOURCE_GROUP`, `DEPLOY_VM_NAME` | The Azure resource group and VM. **Required**, there is no default |
+| Playwright deploy | `DEPLOY_FOLDER` (default `retriv`), `COMPOSE_PROJECT_NAME` (default `retriv`) | Folder in your home on the VM, and the Compose project name |
+| Playwright deploy | `DEPLOY_ADMIN_EMAIL` (default `admin@example.com`), `ANTHROPIC_API_KEY` (optional) | The first admin's address; a real model key (otherwise the stand-in is used) |
+| Playwright remote checks | `REMOTE_URL`, `REMOTE_ADMIN_EMAIL`, `REMOTE_ADMIN_PASSWORD` | The address to check and an admin to sign in with |
+| GitHub environment `vm` (variables) | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `AZURE_VM_NAME` | The pipeline's Azure identity and target |
+| GitHub environment `vm` (variables) | `VM_HOME`, `VM_USER`, `VM_FOLDER` | Where the folder is on the VM and who owns it (see "The home folder") |
+| `.env` on the VM | `COMPOSE_PROJECT_NAME`, `ALLOWED_HOSTS`, `SITE_ADDRESS`, `WEB_PORT`, ... | See `deploy/vm/.env.example` |
+
+The images are pushed to `ghcr.io/<repository owner>/retriv-api` and `retriv-web`; the owner is taken from the repository.
 
 ## Two ways to deploy
 
@@ -42,7 +54,7 @@ Docker volumes `appdata` and `pgdata`. Check with `sudo docker compose -p retriv
 | **GitHub Actions** (`.github/workflows/deploy-vm.yml`) | Runs by itself after CI passes on `main`; or Actions, **deploy-vm**, Run workflow (choose `deploy` or `rollback`) | Normal use. Builds the images in CI |
 | **Playwright** (`web/e2e-deploy`) | `cd web && npx playwright test -c playwright.deploy.config.ts` | First-time setup from a laptop (creates the folder, the `.env` with fresh secrets and the admin), and a full browser check. Builds the images on the VM from the copied source |
 
-Both run every step through `az ssh vm`, the same transport another-app's pipeline uses.
+Both run every step through `az ssh vm`, the same transport other pipelines on the machine can use.
 
 ## What the pipeline does
 
@@ -53,7 +65,7 @@ CI passes on main
              → docker login with this job's own short-lived token → retriv.sh deploy → docker logout → /api/health
 ```
 
-1. **Build (GitHub-hosted runner).** `ghcr.io/madhvi-n/retriv-api` (also runs the worker) and `retriv-web`, tagged
+1. **Build (GitHub-hosted runner).** `ghcr.io/<owner>/retriv-api` (also runs the worker) and `retriv-web`, tagged
    with the commit and referred to afterwards only by digest. What CI tested is exactly what runs.
 2. **Deploy.** Only the Compose file and scripts travel to `~/<username>/releases/<commit>/`; the code is
    already in the images. The registry is private, so the job hands the VM its own token (valid only while the job
@@ -86,7 +98,7 @@ subscription to run step 2).
    az ad app federated-credential create --id "$APP_ID" --parameters '{
      "name": "retriv-vm",
      "issuer": "https://token.actions.githubusercontent.com",
-     "subject": "repo:madhvi-n/knowledge-retrieval-system:environment:vm",
+     "subject": "repo:<owner>/<repo>:environment:vm",
      "audiences": ["api://AzureADTokenExchange"]}'
 
    az role assignment create --assignee "$APP_ID" --role "Virtual Machine Administrator Login" \
@@ -193,5 +205,5 @@ az ssh vm -g <resource-group> -n <vm-name> -- -L 18081:127.0.0.1:8081
 # then open http://localhost:18081
 ```
 
-Public HTTPS would need ports 80 and 443. another-app holds them, so that needs its owner's agreement (a Retriv site in
-their Caddy) or an outbound tunnel such as ngrok, which opens no ports.
+Public HTTPS would need ports 80 and 443. Another app may hold them, so that needs its owner's agreement (a Retriv site in
+their reverse proxy) or an outbound tunnel such as ngrok, which opens no ports.
