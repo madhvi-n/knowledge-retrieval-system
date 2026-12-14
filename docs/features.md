@@ -91,11 +91,12 @@ built yet.
   document embedding, shown by day, user and collection. **Done**
 - Evaluation harness: seeded test company, 52 golden questions, recall, ranking, declining,
   permission-leak and (with a judge model) faithfulness scores, a relevance-threshold sweep, an
-  HTML report, side-by-side compare, and a CI gate. **Done**; the Quality page that shows the
-  results is planned
+  HTML report, side-by-side compare, and a CI gate. **Done**, including the Quality page that shows the
+  results
 - Azure: AI Search backend, Blob storage, Service Bus wake-ups and worker autoscaling, Key Vault
   references, OpenTelemetry spans and metrics, Bicep infrastructure, deploy and rollback workflows.
   **Built and tested against stand-ins; not yet deployed to a real subscription**
 - Hardening: security headers, host allowlist, per-user rate limits, per-collection monthly cost
-  budgets, an automated security suite, a load-test tool, an accessibility audit, an index-rebuild
-  command and a runbook. **Done**
+  budgets, an automated security suite, a load-test tool, an index-rebuild command and a runbook. **Done**
+  locally. Not built yet: the accessibility audit and the budget field on the Collections page; the
+  load test has not run against real models or Azure
