@@ -48,6 +48,16 @@ built yet.
   does not exist. A leak test suite proves it. **Done**
 - Admin pages: Users and teams, Collections, Quality, Usage with CSV export, and Audit. **Done**
 
+### Collections and documents
+
+A **collection** is the unit of access; a **document** is a file that lives in exactly one collection. Access is
+granted per collection (to users and teams, read or edit), never per file, so "who can see this?" has one answer and
+it is easy to audit. That one boundary also scopes everything else: a question searches only the collections the
+person can read, the answer cache is keyed by that set, usage and cost are split by collection, and a collection can
+carry a monthly cost budget. A collection the person cannot read looks exactly like one that does not exist (404).
+The two pages follow the split: **Collections** (admins) creates them and sets who may read or edit; **Documents**
+(editors) adds, replaces and removes files inside a collection they can edit.
+
 ### Documents
 - Upload API and Documents page: drag and drop, progress, duplicate detection, status filters,
   sorting. **Done**

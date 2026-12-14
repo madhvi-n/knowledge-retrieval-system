@@ -8,12 +8,20 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 
 [![CI](https://github.com/madhvi-n/knowledge-retrieval-system/actions/workflows/ci.yml/badge.svg)](https://github.com/madhvi-n/knowledge-retrieval-system/actions/workflows/ci.yml) ![Python](https://img.shields.io/badge/python-3.12-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688) ![React](https://img.shields.io/badge/React-19%20%2B%20Vite-61dafb) ![Postgres](https://img.shields.io/badge/Postgres-16-336791) ![Models](https://img.shields.io/badge/LLM-Claude%20%7C%20Gemini%20%7C%20Azure%20OpenAI-7c3aed)
 
+<p align="center">
+  <img src="docs/images/login.png" alt="Retriv sign-in page" width="49%">
+  <img src="docs/images/ask-page-query-docs.png" alt="Retriv Ask page with answer and Sources panel" width="49%">
+</p>
+
+More screenshots in [docs/images](docs/images).
+
 ---
 
 ## Contents
 
 - [Code layout](#code-layout)
 - [Architecture](#architecture)
+- [Screenshots](docs/snapshots.md)
 - [Run](#run)
 - [Run without Docker (local testing)](#run-without-docker-local-testing)
 - [Sign-in and permissions](#sign-in-and-permissions)
@@ -198,7 +206,7 @@ cd web && npm ci && npm run dev           # terminal 4, then open http://localho
 
 ## Sign-in and permissions
 
-Accounts live in the app. Admins invite users (the API returns a one-time setup link, shown once, valid 24 hours), give each a role, and group them into teams. Each collection lists who can read and who can edit it.
+Accounts live in the app. Admins invite users (the API returns a one-time setup link, shown once, valid 24 hours), give each a role, and group them into teams. Each collection lists who can read and who can edit it. A collection is the unit of access and a document lives in exactly one collection, so permissions are set once per collection (Collections page, admins) while files are added inside it (Documents page, editors); see [docs/features.md](docs/features.md#collections-and-documents).
 
 | Role | Can |
 | --- | --- |
