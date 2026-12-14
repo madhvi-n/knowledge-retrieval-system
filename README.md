@@ -4,23 +4,31 @@ Intelligent Knowledge Retrieval Powered by Hybrid RAG.
 
 A production-oriented knowledge base that combines BM25 keyword search, vector retrieval, reranking, and RAG to deliver context-aware answers.
 
-Choices made along the way are in `docs/decisions.md`; what broke and how it was fixed is in `STATUSLOG.md`.
+Choices made along the way are in `docs/decisions.md`; what broke and how it was fixed is in `STATUSLOG.md`; where each milestone stands is in [docs/milestones.md](docs/milestones.md).
 
-## Status
+[![CI](https://github.com/madhvi-n/knowledge-retrieval-system/actions/workflows/ci.yml/badge.svg)](https://github.com/madhvi-n/knowledge-retrieval-system/actions/workflows/ci.yml) ![Python](https://img.shields.io/badge/python-3.12-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688) ![React](https://img.shields.io/badge/React-19%20%2B%20Vite-61dafb) ![Postgres](https://img.shields.io/badge/Postgres-16-336791) ![Models](https://img.shields.io/badge/LLM-Claude%20%7C%20Gemini%20%7C%20Azure%20OpenAI-7c3aed)
 
-| # | Milestone | Status |
-| --- | --- | --- |
-| 1 | Skeleton: repository layout, Docker Compose, Postgres models and migrations, health route, CI | ✅ Done |
-| 2 | Retrieval core: chunking, local FAISS + BM25 + RRF backend, rerank, answers with citations, CLI | ✅ Done |
-| 3 | Auth and permissions: login, sessions, two-step codes, users and teams, roles, collections and access | ✅ Done |
-| 4 | Ingestion: uploads, file store, job queue, worker, parsers for all types, OCR, versioning | ✅ Done |
-| 5 | Ask API: NDJSON stream, conversations, permission-safe cache, fallback provider, abstention | ✅ Done |
-| 6 | UI part 1: shell, sidebar, Ask page, Sources panel, conversation list, composer, feedback | ✅ Done |
-| 7 | UI part 2: Documents, document detail, Settings with history and estimate | ✅ Done |
-| 8 | Evals harness, golden-set format, thresholds, CI gate | ✅ Done |
-| 9 | Admin pages: Users, Collections, Quality, Usage, Audit; usage events and cost | ✅ Done |
-| 10 | Azure: search backend, Blob, Service Bus, Key Vault, telemetry, infrastructure as code, deploy and rollback workflows | 🟨 Built and tested against stand-ins and emulators; **not yet deployed to a real Azure subscription** (see [docs/azure.md](docs/azure.md)) |
-| 11 | Hardening: security suite, load test script, runbook | 🟨 Done locally except the accessibility audit and the budget field on the Collections page (not built); the load test has not been run against real models or Azure (see [docs/runbook.md](docs/runbook.md)) |
+---
+
+## Contents
+
+- [Code layout](#code-layout)
+- [Architecture](#architecture)
+- [Run](#run)
+- [Run without Docker (local testing)](#run-without-docker-local-testing)
+- [Sign-in and permissions](#sign-in-and-permissions)
+- [The web app](#the-web-app)
+- [Documents and ingestion](#documents-and-ingestion)
+- [Asking questions](#asking-questions)
+- [Try the retrieval core](#try-the-retrieval-core)
+- [Evals: is retrieval good enough?](#evals-is-retrieval-good-enough)
+- [Azure, security and operating it](#azure-security-and-operating-it)
+- [Test](#test)
+- [Configure](#configure)
+- [Dependencies](#dependencies)
+
+---
+
 
 ## Code layout
 
@@ -30,6 +38,122 @@ Choices made along the way are in `docs/decisions.md`; what broke and how it was
 - `rag/`: retrieval and answering logic (chunking, search backends, rerank, answer, evidence, memory, model providers, retrieval settings, the pipeline that ties them together).
 - `core/`: shared platform pieces (the parsing sandbox, file stores, telemetry, pricing, the CLI).
 - `evals/`: the quality gate. `tests/`: all tests. `web/`: the React app.
+
+## Architecture
+
+The browser talks only to the web container (nginx), which proxies `/api` to the API. The API checks who you are and
+what you may read, searches, and streams an answer. A separate worker turns uploaded files into searchable passages.
+Postgres holds all state; Redis holds only the answer cache and rate-limit counters.
+
+```mermaid
+flowchart TB
+    user(["Browser"])
+
+    subgraph app["Retriv (Docker Compose on the VM)"]
+        web["web<br/>nginx + React app<br/>proxies /api"]
+        api["api<br/>FastAPI<br/>auth, permissions, ask, admin"]
+        worker["worker<br/>parses, splits, embeds, indexes"]
+        pg[("Postgres<br/>users, grants, documents, jobs,<br/>conversations, usage, audit, settings")]
+        redis[("Redis<br/>answer cache,<br/>rate limits")]
+        data[("appdata volume<br/>uploaded files + search index<br/>FAISS and BM25")]
+    end
+
+    subgraph models["Model providers"]
+        answer["Answer model<br/>Claude or Gemini<br/>(backup: Azure OpenAI)"]
+        embed["Embeddings<br/>local Hugging Face,<br/>Gemini or Azure OpenAI"]
+        ocr["Azure Document Intelligence<br/>OCR for scanned PDFs<br/>(optional)"]
+    end
+
+    otel[("OTLP collector<br/>traces + metrics<br/>(optional)")]
+
+    user --> web --> api
+    api --> pg
+    api --> redis
+    api --> data
+    api --> answer
+    api --> embed
+    worker --> pg
+    worker --> data
+    worker --> embed
+    worker -.-> ocr
+    api -.-> otel
+    worker -.-> otel
+```
+
+Retrieval, answering and the model providers live in `rag/`, behind two small interfaces (a search backend and a
+model provider), so swapping them is a setting, not a rewrite. The same code runs on a laptop and on the VM.
+The Azure versions of each piece (AI Search, Blob Storage, Service Bus) are built and tested against stand-ins but
+not deployed; see [docs/azure.md](docs/azure.md).
+
+### How a question is answered
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant API as API (POST /api/ask)
+    participant Perm as Permissions
+    participant Cache as Redis cache
+    participant Search as Search (FAISS + BM25)
+    participant Model as Answer model
+
+    User->>API: Question (and optional collection scope)
+    API->>API: Session, CSRF, rate limits, collection budget
+    API->>Perm: Which collections may this user read?
+    Perm-->>API: Readable collection ids
+    API->>Cache: Look up (question, readable collections, index version)
+    alt Cached
+        Cache-->>API: Saved answer
+    else Not cached
+        API->>Search: Meaning search and keyword search, readable collections only
+        Search-->>API: Two ranked lists
+        API->>API: Merge with reciprocal rank fusion
+        opt Rerank on
+            API->>API: Re-score candidates from stored vectors
+        end
+        alt Nothing relevant enough
+            API-->>User: "The documents don't cover this" (the model is never called)
+        else Passages found
+            API->>Model: Instructions + fenced passages + recent turns
+            Model-->>API: Answer text, streamed
+            Note over API,Model: If the first word takes over 10 s or it fails, a backup model answers
+            API->>API: Check every [n] cites a retrieved passage
+        end
+    end
+    API-->>User: NDJSON stream: stages, sources, answer text, done
+    API->>API: Store the message, usage and cost, and write the audit trail
+```
+
+### How a document becomes searchable
+
+```mermaid
+flowchart LR
+    up["Editor uploads<br/>PDF, Word, PowerPoint,<br/>Excel, HTML, Markdown, text"] --> check["API checks<br/>type from content,<br/>size, duplicates"]
+    check --> store["Store the file<br/>and queue a job in Postgres"]
+    store --> claim["Worker claims the job<br/>(SELECT ... FOR UPDATE<br/>SKIP LOCKED)"]
+    claim --> read["Read in a locked-down<br/>subprocess: no secrets,<br/>time and memory limits"]
+    read -- "scanned pages" --> ocr["OCR<br/>(if configured)"]
+    read --> split["Split into passages<br/>512 tokens, 64 overlap"]
+    ocr --> split
+    split --> embed["Embed in batches"]
+    embed --> index["Write to the search index"]
+    index --> swap["New version replaces the old<br/>only now, so answers never go missing"]
+    read -- "damaged, password-protected,<br/>no text, too slow" --> fail["Failed with a plain-English reason;<br/>retry with Re-index"]
+```
+
+### How it gets deployed
+
+```mermaid
+flowchart LR
+    push["Push to main"] --> ci["CI<br/>lint, tests, evals gate,<br/>browser tests, secret + image scans"]
+    ci --> build["Build API and web images<br/>Trivy scan, push to GHCR"]
+    build --> login["Azure OIDC sign-in<br/>(no stored secret)"]
+    login --> ssh["az ssh vm"]
+    ssh --> deploy["retriv.sh deploy<br/>backup, pull images by digest,<br/>start, health check"]
+    deploy -- "health check fails" --> back["Previous release<br/>starts again"]
+```
+
+The deploy needs a one-time trust link between GitHub and Azure; see [docs/deployment.md](docs/deployment.md).
 
 ## Run
 
