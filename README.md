@@ -359,12 +359,106 @@ Without `TEST_DATABASE_URL` the migration tests are skipped.
 
 ## Configure
 
-All settings come from environment variables (see `.env.example`). Never commit `.env`.
-Required: `SECRET_KEY` (at least 32 characters) and `TOTP_ENCRYPTION_KEY` (a Fernet key). The app will not start without them. Set `COOKIE_SECURE=false` only for plain-http local runs; production refuses to start with it off.
-Model providers: `EMBEDDING_PROVIDER` (`huggingface`, `gemini`, `azure_openai`, `fake`) and `ANSWER_PROVIDER` (`anthropic`, `gemini`, `azure_openai`, `fake`) each fall back to `MODEL_PROVIDER` when empty; `ANTHROPIC_API_KEY` for Claude. Ingestion settings (all optional, with defaults): `MODEL_PROVIDER`, `FILE_STORE_DIR`, `INDEX_DIR`, `MAX_UPLOAD_MB` (25), `MAX_FILES_PER_UPLOAD` (20), `MAX_PAGES` (1000), `PARSE_TIMEOUT_SECONDS` (60), `PARSE_MEMORY_MB` (1024), `INGEST_MAX_ATTEMPTS` (3), `DELETED_RETENTION_DAYS` (30). Asking: `FALLBACK_PROVIDER`, `FALLBACK_MODEL`, `FIRST_TOKEN_SECONDS` (10), `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`.
-Azure choices (all optional; see docs/azure.md): `SEARCH_BACKEND` (`local` or `azure_search`), `FILE_STORE` (`local` or `azure_blob`), `JOB_QUEUE` (`postgres` or `servicebus`) and the endpoints each needs. Protection: `ALLOWED_HOSTS`, `QUESTIONS_PER_MINUTE`, `QUESTIONS_PER_DAY`, `CHANGES_PER_MINUTE`.
-Retrieval settings (chunk size, candidate counts, rerank, models and their allowed ranges) live in `rag/settings.py` with the defaults from the build spec.
-In production (`APP_ENV=production`) the app refuses to start if `DEV_LOGIN` is on, `DATABASE_URL` / `REDIS_URL` / `ALLOWED_HOSTS` are unset, or `COOKIE_SECURE` is off.
+There are two kinds of settings. **Environment variables** (`.env`, see `.env.example`) say how the app runs and which
+services and models it talks to. **Retrieval and model settings** are stored in the database, shown on the admin
+Settings page with their defaults and allowed ranges, and every change is kept in a history you can revert. Never
+commit `.env`.
+
+### Required
+
+| Variable | What it is |
+|---|---|
+| `SECRET_KEY` | Signs CSRF tokens. At least 32 characters (`openssl rand -hex 32`). |
+| `TOTP_ENCRYPTION_KEY` | Fernet key that encrypts two-step-code secrets (`openssl rand -base64 32 \| tr '+/' '-_'`). |
+
+The app will not start without them. In production (`APP_ENV=production`) it also refuses to start if `DEV_LOGIN` is
+on, `COOKIE_SECURE` is off, or `DATABASE_URL`, `REDIS_URL` or `ALLOWED_HOSTS` is unset. Set `COOKIE_SECURE=false` only
+for plain-http local runs.
+
+### Models (LLM settings)
+
+Embedding (turning text into vectors) and answering are separate jobs, each with its own provider. Either one left
+empty uses `MODEL_PROVIDER`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `MODEL_PROVIDER` | `gemini` | Provider for both jobs unless they are set below: `gemini`, `anthropic`, `azure_openai` or `fake` |
+| `EMBEDDING_PROVIDER` | empty | `huggingface` (runs on this machine, no key), `gemini`, `azure_openai` or `fake` |
+| `ANSWER_PROVIDER` | empty | `anthropic` (Claude), `gemini`, `azure_openai` or `fake` |
+| `GEMINI_API_KEY` | empty | Needed when either job uses Gemini |
+| `ANTHROPIC_API_KEY` | empty | Needed when answers use Claude |
+| `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_KEY` | empty | Needed when either job, or the fallback, uses Azure OpenAI |
+| `FALLBACK_PROVIDER` / `FALLBACK_MODEL` | empty (off) | Backup answer model (`azure_openai` or `gemini`) used when the main one is slow or fails. Setting the provider requires the model. |
+| `FIRST_TOKEN_SECONDS` | `10` | How long to wait for a first word before the backup answers |
+| `DOCUMENT_INTELLIGENCE_ENDPOINT` / `_KEY` | empty | Azure Document Intelligence, for scanned PDFs. Without it, pages with no text are skipped. |
+| `MODEL_PRICES_JSON` | empty | Your own prices, e.g. `{"my-model": [1.0, 5.0]}` (dollars per million input and output tokens), for the Usage page |
+
+`fake` is an offline stand-in that quotes passages, not a real model. Claude has no embeddings, so pair it with
+`huggingface` or `gemini`. Changing the embedding provider means every document is processed again.
+
+### Retrieval and answer settings
+
+Defaults live in `rag/settings.py` and are changed on the Settings page. Changing passage size, overlap or the
+embedding model shows an estimated cost and time, and asks before every document is processed again.
+
+| Setting | Default | Allowed | Description |
+|---|---|---|---|
+| `embedding_model` | `gemini-embedding-001` | any | Embedding model |
+| `embedding_dim` | `1536` | 128–3072 | Embedding dimensions |
+| `chunk_size` | `512` | 128–2048 | Tokens per passage |
+| `chunk_overlap` | `64` | 0–256 | Overlap between passages (must be smaller than `chunk_size`) |
+| `top_k_dense` | `10` | 1–50 | Candidates from meaning search (FAISS) |
+| `top_k_sparse` | `10` | 1–50 | Candidates from keyword search (BM25) |
+| `top_k_fused` | `10` | 1–100 | Candidates kept after fusion |
+| `top_k_final` | `5` | 1–20 | Passages sent to the model |
+| `rrf_k` | `60` | 1–200 | Reciprocal Rank Fusion constant |
+| `rerank` | on | on or off | Re-score the merged passages against the question |
+| `relevance_threshold` | `0.0` | 0–1 | Below this the answer abstains and the model is not called. `0` keeps every passage. |
+| `answer_model` | `gemini-3.5-flash-lite` | any | Answer model |
+| `max_answer_tokens` | `1024` | 256–8192 | Longest answer |
+| `memory_window` | `6` | 0–20 | Conversation turns kept; older turns are summarised |
+| `answer_cache_seconds` | `3600` | 0, 900, 3600, 86400 | Answer cache lifetime (0 is off) |
+
+### App, security and limits
+
+| Variable | Default | Description |
+|---|---|---|
+| `APP_ENV` | `development` | `production` turns on the startup checks above |
+| `DATABASE_URL` | local Postgres | `postgresql+psycopg://user:pass@host:5432/db` |
+| `REDIS_URL` | `redis://localhost:6379/0` | Answer cache and rate limits. Optional locally. |
+| `ALLOWED_HOSTS` | empty | Host names the API answers to (`*.` matches subdomains). Required in production. |
+| `ALLOWED_ORIGINS` | empty | Extra origins allowed to send state-changing requests |
+| `QUESTIONS_PER_MINUTE` / `QUESTIONS_PER_DAY` | `20` / `500` | Per-user question limits (`0` turns one off) |
+| `CHANGES_PER_MINUTE` | `6` | Per-user uploads, replacements and settings changes together |
+| `LOGIN_ATTEMPTS_PER_MINUTE` | `10` | Sign-in attempts per IP address |
+| `LOCKOUT_FAILURES` / `LOCKOUT_MINUTES` | `5` / `15` | Failed sign-ins before an account locks, and for how long |
+| `SESSION_IDLE_HOURS` / `SESSION_ABSOLUTE_DAYS` | `8` / `7` | Session lifetime |
+| `LINK_VALID_HOURS` | `24` | How long a setup or reset link works |
+| `DEV_LOGIN` | off | Development only. Refused in production. |
+| `POSTHOG_KEY`, `POSTHOG_HOST`, `ORGANISATION_NAME`, `COOKIE_POLICY_*` | empty | Optional browser analytics and the cookie policy. Nothing loads until a person accepts. |
+
+### Ingestion
+
+| Variable | Default | Description |
+|---|---|---|
+| `FILE_STORE_DIR` / `INDEX_DIR` | `data/files` / `data/index` | Where uploads and the local search index live |
+| `MAX_UPLOAD_MB` | `25` | Largest file |
+| `MAX_FILES_PER_UPLOAD` | `20` | Files in one upload |
+| `MAX_PAGES` | `1000` | Pages, slides or sheets in one file |
+| `PARSE_TIMEOUT_SECONDS` / `PARSE_MEMORY_MB` | `60` / `1024` | Limits for the sandboxed reader |
+| `INGEST_MAX_ATTEMPTS` | `3` | Automatic retries for temporary problems |
+| `DELETED_RETENTION_DAYS` | `30` | How long removed documents are kept |
+
+### Azure (all optional)
+
+Locally every one of these keeps its default. See [docs/azure.md](docs/azure.md).
+
+| Variable | Values | Needs |
+|---|---|---|
+| `SEARCH_BACKEND` | `local` (default), `azure_search` | `AZURE_SEARCH_ENDPOINT` |
+| `FILE_STORE` | `local` (default), `azure_blob` | `AZURE_STORAGE_ACCOUNT_URL` (or a connection string for the Azurite emulator) |
+| `JOB_QUEUE` | `postgres` (default), `servicebus` | `SERVICEBUS_NAMESPACE` (or a connection string for an emulator) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | an OTLP/HTTP URL | Turns on traces and metrics. Off when unset. No question, answer or passage text is ever attached. |
 
 ## Dependencies
 
