@@ -9,9 +9,14 @@
 # API_IMAGE and WEB_IMAGE (set in a release's release.env by the GitHub Actions deploy) pin the images CI built, by
 # digest. Without them the images are built here from the source beside this file (the first-time Playwright set-up).
 #
-# Networks: `front` joins web and api; `back` is internal (no route out) and joins only api, worker, Postgres and Redis,
-# so the internet-facing web container cannot reach the data stores; `egress` gives the worker a way out to model
-# providers. Redis needs REDIS_PASSWORD in .env (retriv.sh adds one if it is missing).
+# Networks: `front` joins web and api; `back` is internal (no route out) and joins only api, Postgres and Redis, so the
+# internet-facing web container cannot reach the data stores; `dbonly` is internal too and joins Postgres, the worker and
+# the one-off migrate step, so the worker (which opens untrusted files) cannot reach Redis; `egress` gives the worker a
+# way out to model providers. Redis needs REDIS_PASSWORD in .env (retriv.sh adds one if it is missing).
+#
+# Database logins: `migrate` runs once per start as the database owner (POSTGRES_PASSWORD), applies the migrations and
+# creates the limited `retriv_app` login (RUNTIME_DB_PASSWORD, db/roles.py). The API and worker use only that login: it
+# cannot change or erase the audit log, drop its triggers, or alter the schema. The owner's password never reaches them.
 # Every container drops all Linux capabilities (adding back only what it needs), cannot gain new privileges, has a memory
 # and CPU limit and rotated logs, and, where the image allows it, a read-only root file system with tmpfs for scratch space.
 #
@@ -26,7 +31,7 @@ services:
   caddy:
     <<: *hardening
     profiles: ["public"]
-    image: caddy:2
+    image: caddy:2@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
     cap_add: [NET_BIND_SERVICE]
     mem_limit: 128m
     cpus: 0.5
@@ -62,10 +67,13 @@ services:
     tmpfs: [/tmp]
     mem_limit: ${API_MEM_LIMIT:-1536m}
     cpus: ${API_CPUS:-1.5}
-    command: sh -c "python -m db.migrate && uvicorn api.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='${FORWARDED_ALLOW_IPS:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}'"
+    command: sh -c "uvicorn api.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='${FORWARDED_ALLOW_IPS:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}'"
     env_file: [.env]
     environment: &paths
-      DATABASE_URL: postgresql+psycopg://retriv:${POSTGRES_PASSWORD}@postgres:5432/retriv
+      # `environment` beats `env_file`, so these two stay out of the API and worker even though .env holds them: the
+      # database owner's password is for the migrate and postgres services only.
+      POSTGRES_PASSWORD: ""
+      DATABASE_URL: postgresql+psycopg://retriv_app:${RUNTIME_DB_PASSWORD:?set RUNTIME_DB_PASSWORD in .env}@postgres:5432/retriv
       REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
       FILE_STORE_DIR: /data/files
       INDEX_DIR: /data/index
@@ -78,8 +86,26 @@ services:
       interval: 10s
       retries: 20
     depends_on:
+      migrate: {condition: service_completed_successfully}
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
+  migrate:
+    <<: *hardening
+    restart: "no"  # runs to completion on every start, then stays exited
+    image: ${API_IMAGE:-retriv-api:local}
+    build: {context: ../..}
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    cpus: 0.5
+    command: python -m db.migrate
+    # Only what migrating needs: no env_file, so none of the app's other secrets.
+    environment:
+      DATABASE_URL: postgresql+psycopg://retriv:${POSTGRES_PASSWORD}@postgres:5432/retriv
+      RUNTIME_DB_PASSWORD: ${RUNTIME_DB_PASSWORD:?set RUNTIME_DB_PASSWORD in .env}
+    networks: [dbonly]
+    depends_on:
+      postgres: {condition: service_healthy}
   worker:
     <<: *hardening
     image: ${API_IMAGE:-retriv-api:local}
@@ -90,13 +116,17 @@ services:
     cpus: ${WORKER_CPUS:-2}
     command: python -m worker.main
     env_file: [.env]
-    environment: *paths
+    # The worker never uses Redis (it cannot reach it either), so it gets neither the password nor the address.
+    environment:
+      <<: *paths
+      REDIS_PASSWORD: ""
+      REDIS_URL: redis://redis-not-used-here:6379/0
     volumes: [appdata:/data]
-    networks: [back, egress]
+    networks: [dbonly, egress]
     depends_on: {api: {condition: service_healthy}}
   postgres:
     <<: *hardening
-    image: postgres:16
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     # The entrypoint starts as root, fixes ownership of the data folder and steps down to `postgres`.
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     read_only: true
@@ -108,11 +138,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: retriv
     volumes: [pgdata:/var/lib/postgresql/data]
-    networks: [back]
+    networks: [back, dbonly]
     healthcheck: {test: ["CMD-SHELL", "pg_isready -U retriv"], interval: 5s, retries: 10}
   redis:
     <<: *hardening
-    image: redis:7
+    image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
     cap_add: [SETGID, SETUID, CHOWN]
     read_only: true
     mem_limit: 256m
@@ -127,5 +157,6 @@ services:
 networks:
   front: {}
   back: {internal: true}
+  dbonly: {internal: true}
   egress: {}
 volumes: {appdata: {}, pgdata: {}, caddy_data: {}, caddy_config: {}}

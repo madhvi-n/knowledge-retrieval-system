@@ -9,7 +9,7 @@ import pytest
 
 from api.config import Settings
 from api.guards import API_CSP, SecurityHeadersMiddleware, host_allowed
-from db.models import AuditLog, UsageEvent
+from db.models import AuditLog, UsageEvent, User
 from tests import files
 from tests.api.asking import ask
 from tests.api.conftest import World
@@ -358,3 +358,42 @@ def test_the_public_config_says_when_production_answers_with_the_stand_in(
     assert body["stand_in_model"] is expected
     assert Settings(app_env=app_env, answer_provider=provider).stand_in_model is expected
     assert Settings(app_env=app_env, model_provider=provider).stand_in_model is expected  # also when it is the default
+
+
+def test_a_daily_ceiling_for_everyone_stops_questions_once_it_is_used_up(make_world: Callable[..., World]) -> None:
+    w: World = make_world(daily_spend_limit_usd=1.0)
+    site = Site(w)
+    ready(site)
+    reader = site.as_(site.reader)
+    assert ask(reader, QUESTION)
+    spend(w, 1.0, [site.collection])  # someone else's questions used the allowance
+    blocked = reader.post("/ask", json={"question": QUESTION})
+    assert blocked.status_code == 429 and blocked.json()["detail"]["code"] == "daily_limit_reached"
+    w.clock.advance(hours=25)  # a new day (and the old session has expired)
+    assert ask(site.as_(site.reader), QUESTION)
+
+
+def test_new_collections_start_with_the_default_budget_unless_one_is_given(make_world: Callable[..., World]) -> None:
+    w: World = make_world(new_collection_budget_usd=25.0)
+    site = Site(w)
+    admin = site.as_(site.admin)
+    made = admin.post("/collections", json={"name": "Legal"}).json()
+    assert made["monthly_budget_usd"] == 25.0
+    own = admin.post("/collections", json={"name": "Ops", "monthly_budget_usd": 5.0}).json()
+    assert own["monthly_budget_usd"] == 5.0
+
+
+def test_admin_pages_can_require_two_step_codes(make_world: Callable[..., World]) -> None:
+    w: World = make_world(require_admin_totp=True)
+    admin, reader = w.add_user("admin"), w.add_user("reader")
+    boss = w.login(admin)
+    blocked = boss.get("/admin/users")
+    assert blocked.status_code == 403 and blocked.json()["detail"]["code"] == "two_step_required"
+    assert boss.get("/me").status_code == 200  # the Account page is still reachable, so they can switch it on
+    assert w.login(reader).get("/me").status_code == 200  # readers are not affected
+    with w.db() as db:  # the admin turns two-step codes on
+        user = db.get(User, admin.id)
+        assert user is not None
+        user.totp_enabled = True
+        db.commit()
+    assert boss.get("/admin/users").status_code == 200

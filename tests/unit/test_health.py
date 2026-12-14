@@ -16,11 +16,6 @@ def test_docs_on_outside_production() -> None:
     assert TestClient(create_app()).get("/api/docs").status_code == 200
 
 
-def test_production_refuses_dev_login() -> None:
-    with pytest.raises(RuntimeError, match="DEV_LOGIN"):
-        Settings(app_env="production", dev_login=True).check_startup()
-
-
 def test_startup_needs_the_secrets() -> None:
     with pytest.raises(RuntimeError, match="SECRET_KEY"):
         Settings(secret_key="short", totp_encryption_key="k").check_startup()

@@ -12,12 +12,17 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     database_url: str = "postgresql+psycopg://retriv:retriv@localhost:5432/retriv"
+    # Set only for the one-off migrate step: password of the limited `retriv_app` login the API and worker use.
+    runtime_db_password: str = ""
     redis_url: str = "redis://localhost:6379/0"
-    dev_login: bool = False
 
     # Required in every environment: the app refuses to start without them.
     secret_key: str = ""  # signs CSRF tokens; at least 32 characters
     totp_encryption_key: str = ""  # Fernet key (urlsafe base64 of 32 bytes) for TOTP secrets
+
+    # Admins can read every collection and change every setting: when on, the admin pages and routes need an account
+    # with two-step codes turned on (the Account page is still open, so an admin can switch them on).
+    require_admin_totp: bool = False
 
     cookie_secure: bool = True  # set COOKIE_SECURE=false only for plain-http local runs
     allowed_origins: str = ""  # comma-separated extra origins allowed to send state-changing requests
@@ -29,6 +34,9 @@ class Settings(BaseSettings):
     cookie_policy_version: int = 1  # raise it when the policy changes, so everyone is asked again
     cookie_policy_updated: str = ""  # shown on the cookie policy page, for example "12 December 2026"
     cookie_policy_contact: str = ""  # an email address or a sentence about who to ask
+    # Spend ceilings in estimated US dollars (0 turns one off). The daily one covers everyone together.
+    daily_spend_limit_usd: float = 0.0
+    new_collection_budget_usd: float = 0.0  # monthly budget given to a collection created without one
     # Per-user limits (0 turns one off).
     questions_per_minute: int = 20
     questions_per_day: int = 500
@@ -125,8 +133,6 @@ class Settings(BaseSettings):
     def check_startup(self) -> None:
         """Refuse to start with missing or unsafe settings."""
         if self.is_production:
-            if self.dev_login:
-                raise RuntimeError("DEV_LOGIN must be off in production")
             for name in ("database_url", "redis_url"):
                 if name.upper() not in os.environ:
                     raise RuntimeError(f"{name.upper()} is required in production")

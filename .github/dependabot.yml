@@ -3,3 +3,8 @@ updates:
   - {package-ecosystem: pip, directory: /, schedule: {interval: weekly}}
   - {package-ecosystem: npm, directory: /web, schedule: {interval: weekly}}
   - {package-ecosystem: github-actions, directory: /, schedule: {interval: weekly}}
+  # Base images are pinned by digest (Dockerfile, web/Dockerfile, the Compose files); these keep the digests current.
+  - {package-ecosystem: docker, directory: /, schedule: {interval: weekly}}
+  - {package-ecosystem: docker, directory: /web, schedule: {interval: weekly}}
+  - {package-ecosystem: docker-compose, directory: /, schedule: {interval: weekly}}
+  - {package-ecosystem: docker-compose, directory: /deploy/vm, schedule: {interval: weekly}}

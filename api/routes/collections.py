@@ -42,7 +42,9 @@ def create_collection(body: CollectionIn, auth: Admin, db: Db, request: Request)
     collection = Collection(
         name=body.name.strip(),
         description=body.description,
-        monthly_budget_usd=body.monthly_budget_usd,
+        monthly_budget_usd=body.monthly_budget_usd
+        if body.monthly_budget_usd is not None
+        else (request.app.state.settings.new_collection_budget_usd or None),
         created_by=auth.user.id,
     )
     db.add(collection)

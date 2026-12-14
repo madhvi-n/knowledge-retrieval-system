@@ -45,7 +45,12 @@ def authenticate(
     user = db.scalar(select(User).where(User.email == email).with_for_update())
 
     def fail(reason: str, who: User | None = None) -> AuthFailed:
-        audit(db, "login_failed", user_id=who.id if who else None, ip=ip, details={"reason": reason, "email": email})
+        details: dict[str, str] = {"reason": reason}
+        if who is None:
+            # Not a known account: keep only a short fingerprint, so repeat attempts can be matched without storing
+            # what was typed (people paste passwords into the email box, and this table cannot be pruned).
+            details["email_sha256"] = sha256_hex(email)[:16]
+        audit(db, "login_failed", user_id=who.id if who else None, ip=ip, details=details)
         db.commit()
         return AuthFailed()
 

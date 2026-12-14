@@ -29,11 +29,27 @@ test("note what else is running on the VM, so we can prove we left it alone", as
 test.describe("remove", () => {
   test.skip(!down, "set DEPLOY_ACTION=down to remove my containers and my folder");
   test("stop and delete only my own containers, volumes and folder", async () => {
+    // This deletes the database, every uploaded file and the .env (the only copy of the two-step encryption key).
+    expect(
+      process.env.DEPLOY_CONFIRM,
+      `this deletes ~/${FOLDER} and all its data: set DEPLOY_CONFIRM=${FOLDER} to confirm`,
+    ).toBe(FOLDER);
+    // A last backup goes beside the folder, not in it, so it survives. DEPLOY_SKIP_BACKUP=1 skips it.
+    const backup = process.env.DEPLOY_SKIP_BACKUP === "1" ? "echo 'skipping the last backup (asked to)'" : `if [ -x ~/${FOLDER}/retriv.sh ] && [ -s ~/${FOLDER}/state/current ]; then
+  ~/${FOLDER}/retriv.sh backup
+  (umask 077; mkdir -p ~/${FOLDER}-final-backup)
+  mv ~/${FOLDER}/backups/* ~/${FOLDER}-final-backup/
+  echo "last backup kept in ~/${FOLDER}-final-backup (outside the folder)"
+else
+  echo "nothing deployed through retriv.sh, so no backup can be taken" >&2
+  exit 3
+fi`;
     const r = await onVm(`set -e
+${backup}
 if [ -d ~/${FOLDER}/deploy/vm ]; then ${compose} down -v --remove-orphans; fi
 rm -rf ~/${FOLDER}
 echo removed`, { timeoutMs: 10 * 60_000, show: true });
-    expect(r.code, r.err).toBe(0);
+    expect(r.code, r.err + " (set DEPLOY_SKIP_BACKUP=1 to remove without a backup)").toBe(0);
   });
 });
 
@@ -57,6 +73,7 @@ test.describe("deploy", () => {
   test("write the settings file with new secrets the first time (nothing is printed)", async () => {
     const r = await onVm(`set -e
 cd ~/${FOLDER}/deploy/vm
+umask 077
 if [ ! -f .env ]; then
   cp .env.example .env
   sed -i "s|^SECRET_KEY=.*|SECRET_KEY=$(openssl rand -hex 32)|; s|^TOTP_ENCRYPTION_KEY=.*|TOTP_ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')|; s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|; s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$(openssl rand -hex 24)|" .env
@@ -65,7 +82,8 @@ if [ ! -f .env ]; then
 else
   echo "kept the existing .env (its secrets are unchanged)"
 fi
-grep -q '^REDIS_PASSWORD=.' .env || { (umask 077; printf 'REDIS_PASSWORD=%s\\n' "$(openssl rand -hex 24)" >> .env); echo "added a Redis password"; }
+grep -q '^REDIS_PASSWORD=.' .env || { printf 'REDIS_PASSWORD=%s\\n' "$(openssl rand -hex 24)" >> .env; echo "added a Redis password"; }
+grep -q '^RUNTIME_DB_PASSWORD=.' .env || { printf 'RUNTIME_DB_PASSWORD=%s\\n' "$(openssl rand -hex 24)" >> .env; echo "added a database login password"; }
 grep -c '^POSTGRES_PASSWORD=.\\+' .env >/dev/null && echo "secrets present"`);
     expect(r.code, r.err).toBe(0);
     console.log(r.out.trim());

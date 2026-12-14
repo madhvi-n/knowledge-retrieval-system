@@ -90,8 +90,9 @@ flowchart TB
 
 Retrieval, answering and the model providers live in `rag/`, behind two small interfaces (a search backend and a
 model provider), so swapping them is a setting, not a rewrite. The same code runs on a laptop and on the VM.
-The Azure versions of each piece (AI Search, Blob Storage, Service Bus) are built and tested against stand-ins but
-not deployed; see [docs/azure.md](docs/azure.md).
+The Azure services that could replace each piece (AI Search, Blob Storage, Service Bus) exist behind the same interfaces
+and are tested against stand-ins, but they are a design reference and are not deployed; the deployment is this stack on
+an Azure VM (see [docs/deployment.md](docs/deployment.md) and [docs/azure.md](docs/azure.md)).
 
 ### How a question is answered
 
@@ -329,19 +330,22 @@ It writes `report.json` and `report.html` (thresholds, results by question type,
 
 ## Azure, security and operating it
 
-- **[docs/deployment.md](docs/deployment.md):** the test deployment on the shared Azure VM (Playwright and GitHub Actions), what is on the VM, rollback and the one-time Azure sign-in.
-- **[docs/azure.md](docs/azure.md):** what runs where (Container Apps, Postgres, AI Search, Blob Storage, Service Bus,
-  Redis, Key Vault), the settings that choose Azure (`SEARCH_BACKEND`, `FILE_STORE`, `JOB_QUEUE`), the one-time
-  setup, and how releases and rollbacks work. Nothing has been deployed to a real subscription yet.
+- **[docs/deployment.md](docs/deployment.md):** the deployment: the shared Azure VM (Playwright and GitHub Actions), what is on the VM, backups, rollback and the one-time Azure sign-in.
+- **[docs/azure.md](docs/azure.md):** the Azure Container Apps design (Postgres, AI Search, Blob Storage, Service Bus,
+  Redis, Key Vault) and the settings that choose it (`SEARCH_BACKEND`, `FILE_STORE`, `JOB_QUEUE`). A design reference: the
+  VM is the deployment, and none of this is deployed.
 - **[docs/security.md](docs/security.md):** every security requirement in the spec, where it is enforced, and the
-  test that proves it. Per-user limits are `QUESTIONS_PER_MINUTE` (20), `QUESTIONS_PER_DAY` (500) and
-  `CHANGES_PER_MINUTE` (6); `ALLOWED_HOSTS` is required in production. A collection can have a monthly cost
-  budget (set through the API, `PATCH /api/collections/{id}`; there is no field for it in the interface yet): when its estimated spend is reached, new questions about it are refused.
+  test that proves it, the single-VM layout, and what is still open. Per-user limits are `QUESTIONS_PER_MINUTE` (20),
+  `QUESTIONS_PER_DAY` (500) and `CHANGES_PER_MINUTE` (6); `ALLOWED_HOSTS` is required in production. A collection can have a
+  monthly cost budget (set through the API, `PATCH /api/collections/{id}`; there is no field for it in the interface yet),
+  and `DAILY_SPEND_LIMIT_USD` caps everyone together: when estimated spend is reached, new questions are refused.
+- **[docs/data-handling.md](docs/data-handling.md):** what leaves the machine (questions and passages go to the answer model's
+  vendor), to whom, and which setting stops it.
 - **[docs/security/](docs/security/):** the written security audit in three parts ([before](docs/security/audit-pre-deployment.md),
   [during](docs/security/audit-during-deployment.md) and [after](docs/security/audit-post-deployment.md) deployment), each
-  finding with its fix and whether it is still open.
+  finding with its fix and whether it is fixed, partly fixed or still open.
 - **[docs/runbook.md](docs/runbook.md):** deploy, roll back, restore (documents, the search index with
-  `python -m api.reindex`, the database), on-call alerts and what to do about each.
+  `python -m api.reindex`, the database), rotating keys, ending sessions, unlocking an admin, and on-call alerts.
 - **Load test:** `python scripts/loadtest.py --base http://localhost:5173 --admin-email <admin> --rate 4 --duration 900`
   creates throwaway users, asks a steady stream of questions, prints the 95th percentile time to the first word and
   the error rate, and exits 1 when it misses 2.5 s or 1%.
@@ -377,10 +381,10 @@ commit `.env`.
 | Variable | What it is |
 |---|---|
 | `SECRET_KEY` | Signs CSRF tokens. At least 32 characters (`openssl rand -hex 32`). |
-| `TOTP_ENCRYPTION_KEY` | Fernet key that encrypts two-step-code secrets (`openssl rand -base64 32 \| tr '+/' '-_'`). |
+| `TOTP_ENCRYPTION_KEY` | Fernet key that encrypts two-step-code secrets (`openssl rand -base64 32 \| tr '+/' '-_'`). To rotate it, list the new key first and the old one after it, separated by a comma, then run `python -m api.users reencrypt-totp` (see the runbook). |
 
-The app will not start without them. In production (`APP_ENV=production`) it also refuses to start if `DEV_LOGIN` is
-on, `COOKIE_SECURE` is off, or `DATABASE_URL`, `REDIS_URL` or `ALLOWED_HOSTS` is unset. Set `COOKIE_SECURE=false` only
+The app will not start without them. In production (`APP_ENV=production`) it also refuses to start if
+`COOKIE_SECURE` is off, or `DATABASE_URL`, `REDIS_URL` or `ALLOWED_HOSTS` is unset. Set `COOKIE_SECURE=false` only
 for plain-http local runs.
 
 ### Models (LLM settings)
@@ -440,11 +444,14 @@ shows an estimated cost and time, and asks before every document is processed ag
 | `ALLOWED_ORIGINS` | empty | Extra origins allowed to send state-changing requests |
 | `QUESTIONS_PER_MINUTE` / `QUESTIONS_PER_DAY` | `20` / `500` | Per-user question limits (`0` turns one off) |
 | `CHANGES_PER_MINUTE` | `6` | Per-user uploads, replacements and settings changes together |
+| `DAILY_SPEND_LIMIT_USD` | `0` (off) | Estimated dollars a day for everyone together; past it, questions get "daily limit reached" |
+| `NEW_COLLECTION_BUDGET_USD` | `0` (none) | Monthly budget given to a collection created without one |
+| `REQUIRE_ADMIN_TOTP` | off | The admin pages need an account with two-step codes turned on |
+| `RUNTIME_DB_PASSWORD` | empty | Set only for the one-off migrate step: the password of the limited `retriv_app` database login that the API and worker use (see [docs/security.md](docs/security.md)) |
 | `LOGIN_ATTEMPTS_PER_MINUTE` | `10` | Sign-in attempts per IP address |
 | `LOCKOUT_FAILURES` / `LOCKOUT_MINUTES` | `5` / `15` | Failed sign-ins before an account locks, and for how long |
 | `SESSION_IDLE_HOURS` / `SESSION_ABSOLUTE_DAYS` | `8` / `7` | Session lifetime |
 | `LINK_VALID_HOURS` | `24` | How long a setup or reset link works |
-| `DEV_LOGIN` | off | Development only. Refused in production. |
 | `POSTHOG_KEY`, `POSTHOG_HOST`, `ORGANISATION_NAME`, `COOKIE_POLICY_*` | empty | Optional browser analytics and the cookie policy. Nothing loads until a person accepts. |
 
 ### Ingestion

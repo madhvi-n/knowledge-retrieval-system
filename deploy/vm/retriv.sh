@@ -6,12 +6,14 @@
 #   retriv.sh rollback               start the previous release again (data is kept)
 #   retriv.sh backup                 dump the database and archive the uploaded files into backups/ (mode 600, last 7 kept)
 #   retriv.sh restore <backup> --yes put a backup back (database and files together); the stack is stopped meanwhile
+#   retriv.sh prune                  remove this project's images that no release uses (nothing of other apps)
 #   retriv.sh status                 which release is current, what runs, and whether the API reports ready
 #
 # Every deploy that follows a previous release takes a backup first (set SKIP_BACKUP=1 to skip it, not recommended).
 
 # A release is a folder under releases/ holding the code at one commit. `current` and `previous` record which.
 set -euo pipefail
+umask 077 # everything this script creates (backups, state, the .env) is readable by its owner only
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE="$ROOT/state"
@@ -108,12 +110,17 @@ restore() {
 }
 
 # One settings file serves every release: the first time, adopt the one the Playwright set-up wrote beside the code.
-# Redis now has a password; a .env from before that gets a generated one (written privately, never printed).
+# Redis and the app's own database login have passwords; a .env from before they existed gets generated ones (written
+# privately, never printed).
 start() {
   if [ ! -f "$ROOT/.env" ] && [ -f "$ROOT/deploy/vm/.env" ]; then cp -p "$ROOT/deploy/vm/.env" "$ROOT/.env"; fi
-  if ! grep -q '^REDIS_PASSWORD=.' "$ROOT/.env"; then
-    (umask 077 && printf 'REDIS_PASSWORD=%s\n' "$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" >>"$ROOT/.env")
-  fi
+  chmod 600 "$ROOT/.env" # whatever mode an older set-up left it with
+  local name
+  for name in REDIS_PASSWORD RUNTIME_DB_PASSWORD; do
+    if ! grep -q "^$name=." "$ROOT/.env"; then
+      printf '%s=%s\n' "$name" "$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" >>"$ROOT/.env"
+    fi
+  done
   ln -sf "$ROOT/.env" "$1/deploy/vm/.env"
   if [ -f "$1/release.env" ]; then
     compose "$1" pull --quiet api web  # the worker uses the API image
@@ -157,6 +164,11 @@ case "${1:-status}" in
     printf '%s\trollback\t%s\tok\n' "$(date -u +%FT%TZ)" "$(basename "$prev")" >>"$STATE/history.log"
     echo "rolled back to $(basename "$prev")" ;;
   backup) backup ;;
+  prune)
+    # Only this project's dangling images (label com.docker.compose.project), never another app's. The build cache is
+    # shared by everything on the host, so it is left alone; releases from the pipeline are pulled, not built.
+    sudo docker image prune -f --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"
+    sudo docker system df ;;
   restore) shift; restore "$@" ;;
   status)
     echo "current:  $(read_state current)"; echo "previous: $(read_state previous)"
@@ -165,5 +177,5 @@ case "${1:-status}" in
     fi
     tail -n 5 "$STATE/history.log" 2>/dev/null || true
     sudo docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --format '{{.Names}}\t{{.Status}}' ;;
-  *) echo "usage: retriv.sh deploy <release-dir> | rollback | backup | restore <backup> --yes | status" >&2; exit 2 ;;
+  *) echo "usage: retriv.sh deploy <release-dir> | rollback | backup | restore <backup> --yes | prune | status" >&2; exit 2 ;;
 esac

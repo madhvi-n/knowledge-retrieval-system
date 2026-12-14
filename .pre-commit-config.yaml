@@ -1,0 +1,8 @@
+# Catch secrets before they leave this machine (CI scans too, but only after the push). Install once with:
+#   pip install pre-commit && pre-commit install --hook-type pre-commit --hook-type pre-push
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.24.3
+    hooks:
+      - id: gitleaks
+        stages: [pre-commit, pre-push]

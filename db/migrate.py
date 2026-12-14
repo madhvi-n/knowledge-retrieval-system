@@ -2,8 +2,9 @@
 
     python -m db.migrate
 
-A Postgres advisory lock makes the replicas take turns; the ones that wait find nothing left to do. The API
-runs this before it starts serving (docker-compose and the Container Apps both use it).
+A Postgres advisory lock makes the replicas take turns; the ones that wait find nothing left to do. Run it as the
+database owner, before the API and worker start (docker-compose runs it as a one-off `migrate` service). When
+RUNTIME_DB_PASSWORD is set it also creates or refreshes the limited login the API and worker use (db/roles.py).
 """
 
 import logging
@@ -14,21 +15,29 @@ from alembic.config import Config
 from sqlalchemy import create_engine, text
 
 from api.config import get_settings
+from db.roles import ensure_runtime_role
 
 LOCK_ID = 727_274_001  # any number the app alone uses
 log = logging.getLogger("retriv.migrate")
 
 
-def upgrade(database_url: str | None = None) -> None:
-    url = database_url or get_settings().database_url
+def upgrade(database_url: str | None = None, runtime_password: str | None = None) -> None:
+    settings = get_settings()
+    url = database_url or settings.database_url
+    runtime_password = settings.runtime_db_password if runtime_password is None else runtime_password
     engine = create_engine(url)
     try:
         with engine.connect() as lock_connection:
             lock_connection.execute(text("SELECT pg_advisory_lock(:id)"), {"id": LOCK_ID})
             try:
-                command.upgrade(Config("alembic.ini"), "head")
+                config = Config("alembic.ini")
+                config.attributes["url"] = url
+                command.upgrade(config, "head")
             finally:
                 lock_connection.execute(text("SELECT pg_advisory_unlock(:id)"), {"id": LOCK_ID})
+        if runtime_password:
+            with engine.begin() as connection:
+                ensure_runtime_role(connection, runtime_password)
     finally:
         engine.dispose()
 

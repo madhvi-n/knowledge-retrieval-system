@@ -15,6 +15,20 @@ def month_start(now: datetime) -> datetime:
     return datetime(now.year, now.month, 1, tzinfo=UTC)
 
 
+def day_start(now: datetime) -> datetime:
+    return datetime(now.year, now.month, now.day, tzinfo=UTC)
+
+
+def spent_today(db: Session, now: datetime) -> float:
+    """Estimated dollars spent today by everyone together (UTC day)."""
+    return float(
+        db.scalar(
+            select(func.coalesce(func.sum(UsageEvent.cost_usd), 0.0)).where(UsageEvent.created_at >= day_start(now))
+        )
+        or 0.0
+    )
+
+
 def spent_this_month(db: Session, collection_ids: Seq[uuid.UUID], now: datetime) -> dict[uuid.UUID, float]:
     """Estimated dollars spent so far this month per collection. An event that searched several collections
     splits its cost evenly across them, so a total never counts the same dollar twice."""

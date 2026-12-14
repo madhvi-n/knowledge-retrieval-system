@@ -29,9 +29,11 @@ def test_redis_limiter() -> None:
     exercise(RedisRateLimiter(fakeredis.FakeRedis(), clock), clock)
 
 
-def test_redis_limiter_fails_open_when_redis_is_down() -> None:
+def test_redis_limiter_keeps_limiting_in_process_when_redis_is_down() -> None:
     class Down:
         def pipeline(self):  # type: ignore[no-untyped-def]
             raise ConnectionError("redis is down")
 
-    assert RedisRateLimiter(Down()).allow("login", "1.1.1.1", 1, 60) is True
+    limiter = RedisRateLimiter(Down())
+    assert [limiter.allow("ask", "u1", 3, 60) for _ in range(5)] == [True, True, True, False, False]
+    assert limiter.allow("ask", "u2", 3, 60) is True  # still per key

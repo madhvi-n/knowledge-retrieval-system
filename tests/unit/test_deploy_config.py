@@ -74,18 +74,44 @@ def test_every_container_is_locked_down_limited_and_has_rotated_logs() -> None:
         assert "no-new-privileges:true" in service["security_opt"], name
         assert service["mem_limit"] and service["cpus"], name
         assert service["logging"] == {"driver": "json-file", "options": {"max-size": "10m", "max-file": "5"}}, name
-        assert service["restart"] == "unless-stopped", name
+        # migrate is a one-off: it runs to completion on every start and then stays exited
+        assert service["restart"] == ("no" if name == "migrate" else "unless-stopped"), name
 
 
-def test_only_the_api_and_the_worker_reach_postgres_and_redis() -> None:
+def test_only_the_api_reaches_redis_and_the_worker_reaches_only_postgres() -> None:
     compose = _compose()
-    assert compose["networks"]["back"] == {"internal": True}  # no route out of the data network
-    on_back = {name for name, service in compose["services"].items() if "back" in service.get("networks", [])}
-    assert on_back == {"api", "worker", "postgres", "redis"}
+    for network in ("back", "dbonly"):
+        assert compose["networks"][network] == {"internal": True}  # no route out of the data networks
+    members = {
+        net: {name for name, svc in compose["services"].items() if net in svc.get("networks", [])}
+        for net in ("front", "back", "dbonly", "egress")
+    }
+    assert members["back"] == {"api", "postgres", "redis"}
+    assert members["dbonly"] == {"worker", "migrate", "postgres"}  # the worker opens untrusted files: no Redis for it
+    assert members["egress"] == {"worker"}
+    assert compose["services"]["redis"]["networks"] == ["back"]
     for name in ("postgres", "redis"):
-        assert compose["services"][name]["networks"] == ["back"]
-    assert "ports" not in compose["services"]["postgres"] and "ports" not in compose["services"]["redis"]
+        assert "ports" not in compose["services"][name]
     assert compose["services"]["web"]["networks"] == ["front"]  # internet-facing: cannot see the data stores
+
+
+def test_the_app_never_holds_the_database_owners_password() -> None:
+    services = _compose()["services"]
+    owner = "postgresql+psycopg://retriv:"
+    runtime = "postgresql+psycopg://retriv_app:${RUNTIME_DB_PASSWORD"
+    assert services["migrate"]["environment"]["DATABASE_URL"].startswith(owner)
+    assert "env_file" not in services["migrate"]  # none of the app's other secrets either
+    for name in ("api", "worker"):
+        env = services[name]["environment"]
+        assert env["DATABASE_URL"].startswith(runtime), name
+        assert env["POSTGRES_PASSWORD"] == "", name  # `environment` beats env_file: the owner's password is blanked
+    assert services["api"]["depends_on"]["migrate"] == {"condition": "service_completed_successfully"}
+    assert "db.migrate" not in services["api"]["command"]  # migrating is the migrate service's job now
+
+
+def test_the_worker_gets_no_redis_address_or_password() -> None:
+    env = _compose()["services"]["worker"]["environment"]
+    assert env["REDIS_PASSWORD"] == "" and "@" not in env["REDIS_URL"]
 
 
 def test_redis_needs_a_password_and_nothing_connects_without_it() -> None:
@@ -101,3 +127,15 @@ def test_the_api_is_healthy_only_when_it_is_ready_and_the_root_file_systems_are_
     for name in ("api", "worker", "web", "postgres", "redis"):
         assert services[name]["read_only"] is True, name
     assert "/tmp" in services["worker"]["tmpfs"]  # uploads are unpacked there
+
+
+def test_every_base_image_is_pinned_by_digest() -> None:
+    """A tag can move under us (the image that was scanned is then not the image that runs); a digest cannot."""
+    refs = [
+        *re.findall(r"^FROM (\S+)", (ROOT / "Dockerfile").read_text(), re.M),
+        *re.findall(r"^FROM (\S+)", (ROOT / "web" / "Dockerfile").read_text(), re.M),
+        *(s["image"] for s in _compose()["services"].values() if "${" not in s["image"]),
+    ]
+    assert len(refs) >= 6
+    unpinned = [r for r in refs if not re.search(r"@sha256:[0-9a-f]{64}$", r)]
+    assert not unpinned, unpinned

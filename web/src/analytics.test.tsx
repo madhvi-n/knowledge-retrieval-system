@@ -80,9 +80,9 @@ describe("analytics", () => {
       autocapture: false,
       respect_dnt: true,
       person_profiles: "identified_only",
-      session_recording: { maskAllInputs: true },
+      disable_session_recording: true, // replay is off even if the PostHog project turns it on
+      session_recording: { maskAllInputs: true, maskTextSelector: "*" },
     });
-    expect(options.session_recording.maskTextSelector).toContain(".md");
     expect(running()).toBe(true);
     setChoice("declined");
     expect(posthog.opt_out_capturing).toHaveBeenCalled();

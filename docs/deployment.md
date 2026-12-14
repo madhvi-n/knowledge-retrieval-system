@@ -22,7 +22,9 @@ sign-in below. Answers use the offline stand-in model until `ANTHROPIC_API_KEY` 
 └── state/              # current, previous, history.log
 ```
 
-Containers (project `retriv`): `api`, `worker`, `web` (127.0.0.1:8081), `postgres`, `redis`. Data lives in the
+Containers (project `retriv`): `api`, `worker`, `web` (127.0.0.1:8081), `postgres`, `redis`, and `migrate`, a one-off
+step that runs to completion on every start (it applies the migrations as the database owner and sets up the limited
+database login the API and worker use, so it shows as `Exited (0)` afterwards). Data lives in the
 Docker volumes `appdata` and `pgdata`. Check with `sudo docker compose -p retriv ps` in `deploy/vm`.
 
 ## Sharing the VM
@@ -40,6 +42,7 @@ Nothing about your Azure subscription, machine or people is written into the rep
 | Playwright deploy (environment) | `DEPLOY_RESOURCE_GROUP`, `DEPLOY_VM_NAME` | The Azure resource group and VM. **Required**, there is no default |
 | Playwright deploy | `DEPLOY_FOLDER` (default `retriv`), `COMPOSE_PROJECT_NAME` (default `retriv`) | Folder in your home on the VM, and the Compose project name |
 | Playwright deploy | `DEPLOY_ADMIN_EMAIL` (default `admin@example.com`), `ANTHROPIC_API_KEY` (optional) | The first admin's address; a real model key (otherwise the stand-in is used) |
+| Playwright deploy, removing | `DEPLOY_ACTION=down`, `DEPLOY_CONFIRM=<folder name>`, `DEPLOY_SKIP_BACKUP=1` (optional) | Removing deletes the database, the files and the `.env`. It needs the folder name as confirmation and first keeps a last backup in `~/<folder>-final-backup` |
 | Playwright remote checks | `REMOTE_URL`, `REMOTE_ADMIN_EMAIL`, `REMOTE_ADMIN_PASSWORD` | The address to check and an admin to sign in with |
 | GitHub environment `production` (variables) | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `AZURE_VM_NAME` | The pipeline's Azure identity and target |
 | GitHub environment `production` (variables) | `VM_HOME`, `VM_USER`, `VM_FOLDER` | Where the folder is on the VM and who owns it (see "The home folder") |
@@ -191,7 +194,7 @@ ls -l ~/<folder>/backups                          # retriv-<UTC time>.dump  and 
 | --- | --- | --- |
 | Azure client, tenant, subscription IDs, resource group, VM name | GitHub environment **variables** (`production`) | Not secret; useless without GitHub's one-time token |
 | Registry pull token | GitHub's automatic `GITHUB_TOKEN`, valid for the run only | Nothing to store |
-| `SECRET_KEY`, `TOTP_ENCRYPTION_KEY`, `POSTGRES_PASSWORD` | `~/<username>/.env` on the VM (mode 600), generated once | Never pass through GitHub |
+| `SECRET_KEY`, `TOTP_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `RUNTIME_DB_PASSWORD`, `REDIS_PASSWORD` | `~/<username>/.env` on the VM (mode 600), generated once (`retriv.sh` adds the last two if they are missing) | Never pass through GitHub. The database owner's `POSTGRES_PASSWORD` reaches only the migrate and Postgres containers; the API and worker get `RUNTIME_DB_PASSWORD`, for a login that cannot touch the audit log's history |
 | `ANTHROPIC_API_KEY` (optional) | On the VM in `.env`, or as a GitHub environment **secret** if you want it rotated from GitHub | A real key: never in the repository or in chat |
 | `POSTHOG_KEY`, `POSTHOG_HOST`, `POSTHOG_ORIGINS`, `ORGANISATION_NAME`, `COOKIE_POLICY_CONTACT` | `.env` on the VM | Public project settings, not secrets |
 
