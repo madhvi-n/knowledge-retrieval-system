@@ -398,12 +398,14 @@ empty uses `MODEL_PROVIDER`.
 
 ### Retrieval and answer settings
 
-Defaults live in `rag/settings.py` and are changed on the Settings page. Changing passage size, overlap or the
-embedding model shows an estimated cost and time, and asks before every document is processed again.
+Defaults live in `rag/settings.py`. Admins change them on the Settings page, and a change applies to everyone: there
+are no per-user settings. Which provider is used, and its key, still come from the environment variables above; the
+Settings page only picks a model from that provider's list. Changing passage size, overlap or the embedding model
+shows an estimated cost and time, and asks before every document is processed again.
 
 | Setting | Default | Allowed | Description |
 |---|---|---|---|
-| `embedding_model` | `gemini-embedding-001` | any | Embedding model |
+| `embedding_model` | `gemini-embedding-001` | `gemini-embedding-001`, or `BAAI/bge-small-en-v1.5`, `BAAI/bge-base-en-v1.5`, `sentence-transformers/all-MiniLM-L6-v2` with the local provider | Embedding model |
 | `embedding_dim` | `1536` | 128–3072 | Embedding dimensions |
 | `chunk_size` | `512` | 128–2048 | Tokens per passage |
 | `chunk_overlap` | `64` | 0–256 | Overlap between passages (must be smaller than `chunk_size`) |
@@ -414,7 +416,7 @@ embedding model shows an estimated cost and time, and asks before every document
 | `rrf_k` | `60` | 1–200 | Reciprocal Rank Fusion constant |
 | `rerank` | on | on or off | Re-score the merged passages against the question |
 | `relevance_threshold` | `0.0` | 0–1 | Below this the answer abstains and the model is not called. `0` keeps every passage. |
-| `answer_model` | `gemini-3.5-flash-lite` | any | Answer model |
+| `answer_model` | `gemini-3.5-flash-lite` (Claude provider: `claude-haiku-4-5-20251001`) | Gemini: `gemini-3.5-flash-lite`, `gemini-3.8-flash`. Claude: `claude-haiku-4-5-20251001`, `claude-sonnet-5-5`, `claude-opus-5-5` | Answer model |
 | `max_answer_tokens` | `1024` | 256–8192 | Longest answer |
 | `memory_window` | `6` | 0–20 | Conversation turns kept; older turns are summarised |
 | `answer_cache_seconds` | `3600` | 0, 900, 3600, 86400 | Answer cache lifetime (0 is off) |
