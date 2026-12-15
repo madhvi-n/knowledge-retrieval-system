@@ -154,7 +154,7 @@ jobs:
         env:
           BUILT_SHA: ${{ needs.build.outputs.sha }}
         run: '[ "$(git rev-parse HEAD)" = "$BUILT_SHA" ] || { echo "::error::checked out a different commit than the one built"; exit 1; }'
-      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -209,7 +209,7 @@ jobs:
       RG: ${{ vars.AZURE_RESOURCE_GROUP }}
       VM: ${{ vars.AZURE_VM_NAME }}
     steps:
-      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
