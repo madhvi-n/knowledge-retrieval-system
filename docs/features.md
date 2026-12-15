@@ -103,10 +103,13 @@ The two pages follow the split: **Collections** (admins) creates them and sets w
   permission-leak and (with a judge model) faithfulness scores, a relevance-threshold sweep, an
   HTML report, side-by-side compare, and a CI gate. **Done**, including the Quality page that shows the
   results
-- Azure: AI Search backend, Blob storage, Service Bus wake-ups and worker autoscaling, Key Vault
-  references, OpenTelemetry spans and metrics, Bicep infrastructure, deploy and rollback workflows.
-  **Built and tested against stand-ins; not yet deployed to a real subscription**
-- Hardening: security headers, host allowlist, per-user rate limits, per-collection monthly cost
-  budgets, an automated security suite, a load-test tool, an index-rebuild command and a runbook. **Done**
-  locally. Not built yet: the accessibility audit and the budget field on the Collections page; the
-  load test has not run against real models or Azure
+- Azure: the deployment is the VM stack (Docker Compose on a shared Azure VM, images built and scanned in CI, rollback).
+  An AI Search backend, Blob storage, Service Bus wake-ups, Key Vault references, OpenTelemetry spans and metrics and
+  Bicep templates also exist, tested against stand-ins, and are kept as a design reference that will not be deployed.
+  **Done as the VM deployment**
+- Hardening: security headers, host allowlist, per-user rate limits that stay on when Redis is down, spend ceilings (per
+  collection, per day, a default for new collections), an app database login that cannot rewrite the audit log, base
+  images and the embedding model pinned by digest and checksum, a weekly vulnerability scan, an automated security
+  suite, a load-test tool, an index-rebuild command, break-glass commands (unlock, end all sessions, key rotation, audit
+  export) and a runbook. **Done**, apart from the accessibility audit and the budget field on the Collections page; the
+  load test has not run against real models. What is left open is listed in `docs/security.md`.

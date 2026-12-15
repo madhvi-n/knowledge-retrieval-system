@@ -1,11 +1,11 @@
-FROM node:22-alpine AS build
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS build
 WORKDIR /web
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM nginx:1.27-alpine
+FROM nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
 # Pull in the base image's security fixes that were released after it was built (the CI scan fails on fixable criticals).
 RUN apk upgrade --no-cache
 # nginx fills in ${API_UPSTREAM}, ${NGINX_LOCAL_RESOLVERS}, ${POSTHOG_ORIGINS} and ${TRUSTED_PROXY} (the proxy in front

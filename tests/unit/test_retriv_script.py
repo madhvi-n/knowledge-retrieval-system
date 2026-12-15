@@ -147,12 +147,27 @@ def test_deploy_waits_for_the_ready_route_and_status_reports_it(vm: Path) -> Non
     assert "ready:    yes" in run(vm, "status").stdout
 
 
-def test_a_missing_redis_password_is_generated_privately_and_once(vm: Path) -> None:
+def _value(env: str, name: str) -> str:
+    lines = [line for line in env.splitlines() if line.startswith(f"{name}=")]
+    assert len(lines) == 1, f"{name} appears {len(lines)} times"
+    return lines[0].split("=", 1)[1]
+
+
+def test_missing_passwords_are_generated_privately_and_once(vm: Path) -> None:
     run(vm, "deploy", str(release(vm, "one")))
     env = (vm / ".env").read_text()
-    assert env.count("REDIS_PASSWORD=") == 1 and len(env.split("REDIS_PASSWORD=")[1].strip()) == 48
-    run(vm, "deploy", str(release(vm, "two")))  # a second deploy keeps it
+    redis, runtime = _value(env, "REDIS_PASSWORD"), _value(env, "RUNTIME_DB_PASSWORD")
+    assert len(redis) == 48 and len(runtime) == 48 and redis != runtime
+    assert _value(env, "POSTGRES_PASSWORD") == "x"  # an existing value is never touched
+    run(vm, "deploy", str(release(vm, "two")))  # a second deploy keeps them
     assert (vm / ".env").read_text() == env
+
+
+def test_everything_the_script_creates_is_private_to_its_owner(vm: Path) -> None:
+    run(vm, "deploy", str(release(vm, "one")))
+    run(vm, "deploy", str(release(vm, "two")))  # the second deploy takes a backup
+    for path in [vm / ".env", vm / "state", vm / "backups", *(vm / "backups").glob("*"), *(vm / "state").glob("*")]:
+        assert path.stat().st_mode & 0o077 == 0, f"{path.name} is readable by others"
 
 
 def test_the_compose_project_is_neutral_by_default_and_follows_an_existing_env(vm: Path) -> None:
@@ -171,3 +186,11 @@ def test_the_environment_overrides_the_project_name(vm: Path) -> None:
     (vm / ".env").write_text("POSTGRES_PASSWORD=x\nCOMPOSE_PROJECT_NAME=older-name\n")
     run(vm, "deploy", str(release(vm, "one")), COMPOSE_PROJECT_NAME="from-the-shell")
     assert "project:from-the-shell" in log(vm) and "project:older-name" not in log(vm)
+
+
+def test_prune_only_touches_this_projects_images_never_the_shared_build_cache(vm: Path) -> None:
+    result = run(vm, "prune")
+    assert result.returncode == 0, result.stderr
+    calls = " | ".join(log(vm))
+    assert "image prune -f --filter label=com.docker.compose.project=retriv" in calls
+    assert "builder prune" not in calls and "system prune" not in calls

@@ -1,5 +1,7 @@
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 WORKDIR /app
+# The base image is pinned by digest (Dependabot proposes new ones); the upgrade below still takes the distribution's
+# security fixes released since, which CI scans for.
 RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir --retries 10 --timeout 120 --require-hashes -r requirements.txt
@@ -12,6 +14,9 @@ RUN ok=0; for i in 1 2 3 4 5; do \
       if python -c "from fastembed import TextEmbedding; TextEmbedding('${EMBED_MODEL}')"; then ok=1; break; fi; \
       sleep $((i * 15)); \
     done; [ "$ok" = 1 ] && chmod -R a+rX /opt/models
+# What Hugging Face served must be the exact model we tested with (revision and file checksums in models.lock.json).
+COPY models.lock.json scripts/verify_model.py /tmp/model-check/
+RUN python /tmp/model-check/verify_model.py "${EMBED_MODEL}" && rm -rf /tmp/model-check
 ENV HF_HUB_OFFLINE=1
 COPY alembic.ini .
 COPY api api

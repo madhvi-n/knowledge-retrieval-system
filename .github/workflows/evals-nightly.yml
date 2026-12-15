@@ -7,26 +7,31 @@ on:
     - cron: "0 3 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   judged:
     runs-on: ubuntu-latest
     env:
       FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.models
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      # Only whether there is a key is visible to every step; the key itself goes to the one step that calls Claude.
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
       - name: Skip when no key is configured
         id: key
         run: |
-          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "No ANTHROPIC_API_KEY secret; nothing to run."; echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/setup-python@v5
+          if [ "$HAS_KEY" != true ]; then echo "No ANTHROPIC_API_KEY secret; nothing to run."; echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         if: steps.key.outputs.run == 'true'
         with: {python-version: "3.12", cache: pip}
       - if: steps.key.outputs.run == 'true'
         run: pip install --require-hashes -r requirements.txt
       - id: models
         if: steps.key.outputs.run == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with: {path: .models, key: fastembed-bge-small-v1}
       # Hugging Face rate-limits shared CI addresses (HTTP 429), so fetch with retries, then keep the files.
       - name: Fetch the embedding model
@@ -37,12 +42,16 @@ jobs:
             echo "attempt $attempt failed; waiting"; sleep $((attempt * 20))
           done
           exit 1
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: steps.key.outputs.run == 'true' && steps.models.outputs.cache-hit != 'true'
         with: {path: .models, key: fastembed-bge-small-v1}
       - if: steps.key.outputs.run == 'true'
-        env: {HF_HUB_OFFLINE: "1"}
+        run: python scripts/verify_model.py BAAI/bge-small-en-v1.5
+      - if: steps.key.outputs.run == 'true'
+        env:
+          HF_HUB_OFFLINE: "1"
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: python -m evals.run --config evals/configs/default.json --judge claude-sonnet-5-5 --out eval-reports
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always() && steps.key.outputs.run == 'true'
         with: {name: eval-report-judged, path: eval-reports}

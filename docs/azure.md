@@ -1,8 +1,10 @@
 # Running Retriv on Azure (Container Apps templates)
 
-> **Status:** these templates and the scripts around them are not wired to any pipeline in this repository, and nothing
-> here has run on Azure. The deployment that is in use is the single `production` environment on a VM:
-> see [deployment.md](deployment.md). This page is the design for moving to Container Apps later.
+> **Status: a design reference, not the deployment.** The deployment is the single `production` environment on a VM
+> ([deployment.md](deployment.md)), and it counts as the Azure deployment of this project. Nothing in this page has run:
+> the Container Apps templates and the scripts around them were written and tested against emulators, then set aside
+> because the subscription cannot be written to. Keep it as the design for a move later; fix the items in
+> [security/audit-during-deployment.md](security/audit-during-deployment.md) (D12) first.
 
 This page explains what runs where, how to set it up once, and what the pipeline does after that. Read
 [runbook.md](runbook.md) for day-to-day operation (deploy, roll back, restore, alerts).

@@ -12,7 +12,7 @@ export const REPO_ROOT = resolve(import.meta.dirname, "../..");
 
 if (!RESOURCE_GROUP || !VM_NAME) throw new Error("set DEPLOY_RESOURCE_GROUP and DEPLOY_VM_NAME to the Azure resource group and VM to deploy to");
 if (!/^[A-Za-z0-9._()-]+$/.test(RESOURCE_GROUP) || !/^[A-Za-z0-9._-]+$/.test(VM_NAME)) throw new Error("unsafe resource group or VM name");
-if (!/^[A-Za-z0-9._-]+$/.test(FOLDER) || !/^[a-z0-9][a-z0-9_-]*$/.test(PROJECT)) throw new Error("unsafe folder or project name");
+if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(FOLDER) || !/^[a-z0-9][a-z0-9_-]*$/.test(PROJECT)) throw new Error("unsafe folder or project name");
 
 const sshArgs = (remote: string[], options: string[] = []) => [
   "ssh", "vm", "--resource-group", RESOURCE_GROUP, "--name", VM_NAME, "--",

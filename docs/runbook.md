@@ -1,7 +1,8 @@
 # Runbook
 
-For whoever is on call. Setup is in [azure.md](azure.md); this page is what to do when something needs doing or
-goes wrong. The Azure sections below describe the Container Apps design (names `retriv-<env>-<piece>`); the VM equivalents are in [deployment.md](deployment.md).
+For whoever is on call. The live deployment is the Docker Compose stack on the VM ([deployment.md](deployment.md));
+this page is what to do when something needs doing or goes wrong. Sections and table rows marked *Container Apps
+design* describe the template in [azure.md](azure.md), which is kept as a reference and not deployed.
 
 Never put question, answer or document text into a ticket, a chat or a log line when investigating. The app never
 logs it, and the traces carry only counts, durations, model names and error types.
@@ -35,7 +36,7 @@ is a separate step (below and `retriv.sh restore`).
 | The search index (damaged, deleted, or a new empty index after a size change) | It is derived data. Run `az containerapp exec -g <rg> -n retriv-<env>-api --command "python -m api.reindex"`. Every current document is queued again; each keeps answering from its old passages until the new ones are ready (with a brand-new empty index, questions answer "being rebuilt" until documents finish). Watch progress on the Documents page. |
 | The database | Postgres keeps point-in-time backups for 14 days. Restore to a new server: `az postgres flexible-server restore -g <rg> -n <new-name> --source-server <old> --restore-time <UTC time>`. Then set the Key Vault secret `database-url` to the new server and restart the API and worker revisions. Check the app, then retire the old server. Sign-in sessions and the answer cache are not affected (cache is rebuilt as questions come in). |
 | A file store | Restore the container from soft delete (`az storage blob undelete` per blob, or the portal's undelete). If files are truly gone, the documents still exist but processing them again fails with a plain message; ask the editor to upload them again. |
-| A leaked secret | Rotate it in Key Vault (`az keyvault secret set`), then create a new revision (`az containerapp revision restart`). For `secret-key`, everyone is signed out; for `totp-encryption-key`, two-step codes stop working and must be re-enrolled, so rotate it only when you must. For a model key, also revoke it at the vendor. |
+| A leaked secret (*Container Apps design*) | See "Keys, sessions and incidents on the VM" below for what each key really does. In Key Vault: `az keyvault secret set`, then `az containerapp revision restart`. |
 
 ### Restore on the shared VM (Docker Compose deployment)
 
@@ -44,7 +45,8 @@ Backups are made by `retriv.sh` on the VM, not by Azure: see "Backups and restor
 1. List what there is: `ls -l ~/<folder>/backups`. A backup is a pair, `retriv-<time>.dump` (database) and
    `retriv-<time>.appdata.tar` (uploaded files and search index). Pick the newest one from before the problem.
 2. `~/<folder>/retriv.sh restore retriv-<time> --yes`. It stops the API and worker, replaces the database and the
-   files together, starts them and waits for health. Everything saved after the backup is gone.
+   files together, starts them and waits for health. Everything saved after the backup is gone. The one-off `migrate`
+   step runs again as the API starts, which puts the limited database login's permissions back.
 3. Run the smoke test through the tunnel (`python scripts/smoke.py http://localhost:<port>`), sign in and open a document.
 4. A deploy takes a backup before it starts; a daily one is a crontab line:
    `15 2 * * * /home/<user>/<folder>/retriv.sh backup >> /home/<user>/<folder>/state/backup.log 2>&1`.
@@ -52,9 +54,43 @@ Backups are made by `retriv.sh` on the VM, not by Azure: see "Backups and restor
 
 After any restore, run the smoke test: `python scripts/smoke.py https://<web address>`.
 
-## Alerts and what to do
+## Keys, sessions and incidents on the VM
 
-Alerts email the address set as `ALERT_EMAIL` when the infrastructure is deployed. All of them look at the last
+What each secret in the VM's `.env` does, and what rotating it really changes:
+
+| Secret | What it protects | Rotating it |
+| --- | --- | --- |
+| `SECRET_KEY` | Signs the CSRF token that browsers send with every change | Open pages get a 403 on their next change until reloaded. It does **not** sign anyone out: sessions are random tokens in the database. To end sessions use the command below. |
+| `TOTP_ENCRYPTION_KEY` | Encrypts each person's two-step-code secret in the database | Put the new key **first**, separated by a comma from the old: `TOTP_ENCRYPTION_KEY=<new>,<old>`. Restart, run `python -m api.users reencrypt-totp`, then remove the old key. Nobody has to re-enrol. If the only key is lost, every two-step secret is unreadable and must be re-enrolled. |
+| `POSTGRES_PASSWORD` | The database owner, used only by the one-off migrate step and by `retriv.sh` for backups | Change it in Postgres (`ALTER ROLE retriv PASSWORD ...`) and in `.env`, then redeploy. |
+| `RUNTIME_DB_PASSWORD` | The limited login the API and worker use | Change it in `.env` and redeploy: the migrate step sets the new password on the role before the API starts. |
+| `REDIS_PASSWORD` | The cache and rate-limit store | Change it in `.env` and redeploy (the cache starts empty). |
+| `ANTHROPIC_API_KEY` and other model keys | Spend at the vendor | Revoke the old one at the vendor first, put the new one in `.env`, redeploy. |
+
+All of them live in one file, `~/<folder>/.env` (mode 600). After editing it, `~/<folder>/retriv.sh deploy` on the
+current release, or run the **deploy-vm** workflow, recreates the containers with the new values.
+
+**Suspected compromise of an account or a session:**
+
+1. Sign everyone out: `docker compose -p <project> exec api python -m api.users end-all-sessions` (run it from
+   `~/<folder>/deploy/vm`, with `sudo`). Everyone signs in again.
+2. Reset the person's password from the Users page (it also ends their sessions), or disable the account.
+3. Read the audit page, or export it: `... exec -T api python -m api.users export-audit --since <date> > audit.jsonl`.
+4. If a model key might be exposed, revoke it at the vendor before anything else.
+
+**An admin is locked out** (five wrong passwords lock an account for 15 minutes, and anyone who knows the email can
+cause that): wait, or clear it with `... exec api python -m api.users unlock --email <address>`. With no admin left
+at all, create one: `... exec api python -m api.users create-admin --email ... --name ...`.
+
+**Keeping the audit log.** It cannot be edited or pruned from the app, and it lives in the database. Copy it off the
+machine on a schedule with `export-audit --since <last copy>`.
+
+**Freeing disk.** Each release that is built or pulled leaves older images behind: `~/<folder>/retriv.sh prune`
+removes this project's unused ones (it never touches other apps' images or the shared build cache).
+
+## Alerts and what to do (Container Apps design)
+
+These alerts exist in the unused Azure template, not on the VM. On the VM, set `OTEL_EXPORTER_OTLP_ENDPOINT` and create the metric alerts below in your telemetry backend; until then nothing alerts, so look at `retriv.sh status` and the Documents page. Alerts from the template email the address set as `ALERT_EMAIL` when the infrastructure is deployed. All of them look at the last
 15 minutes.
 
 | Alert | What it means | First steps |
@@ -81,11 +117,13 @@ backend is used:
 
 ## Routine tasks
 
-- **Add the first admin:** see [azure.md](azure.md), step 6. **Reset a locked-out admin:** another admin resets the
-  password from the Users page; with no other admin, create one the same way as the first.
-- **Rotate the database password:** set it in Postgres, update the Key Vault secret `database-url`, restart the
-  API and worker revisions, then update the `POSTGRES_ADMIN_PASSWORD` environment secret so the next deployment
-  keeps it.
+- **Add the first admin:** `create-admin` (see [deployment.md](deployment.md)). **A locked-out admin:** `unlock` (above), or
+  another admin resets the password from the Users page.
+- **Turn on two-step codes for admins:** once admins have enrolled (Account page), set `REQUIRE_ADMIN_TOTP=true` in
+  `.env` and redeploy. Until they enrol, the admin pages answer "turn on two-step codes".
+- **Set real prices and spend limits:** `MODEL_PRICES_JSON`, `DAILY_SPEND_LIMIT_USD` and `NEW_COLLECTION_BUDGET_USD` in
+  `.env`, and a monthly limit at the model vendor.
+- **Rotate the database password:** see the table in "Keys, sessions and incidents on the VM".
 - **Change the answer or embedding model:** Settings. Changing the embedding model or size asks for
   confirmation, shows the estimated cost and time, and processes every document again.
 - **Load test before a big release:**

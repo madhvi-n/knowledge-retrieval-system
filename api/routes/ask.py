@@ -39,7 +39,17 @@ def ask(body: AskIn, auth: Reader, db: Db, request: Request) -> StreamingRespons
     chosen = set(body.collection_ids) if body.collection_ids is not None else readable
     if not chosen <= readable:
         raise permissions.NotVisible  # a collection you cannot read looks like one that does not exist
-    over = budget.exhausted(db, list(chosen), request.app.state.clock())
+    now = request.app.state.clock()
+    if cfg.daily_spend_limit_usd > 0 and budget.spent_today(db, now) >= cfg.daily_spend_limit_usd:
+        raise HTTPException(
+            429,
+            detail={
+                "code": "daily_limit_reached",
+                "message": "Today's overall allowance for questions has been used up. Try again tomorrow, "
+                "or ask an admin to raise it.",
+            },
+        )
+    over = budget.exhausted(db, list(chosen), now)
     if over:
         raise HTTPException(
             429,

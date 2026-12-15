@@ -5,6 +5,8 @@ import time
 from abc import ABC, abstractmethod
 from typing import Any
 
+from core import telemetry
+
 log = logging.getLogger("retriv.ratelimit")
 
 
@@ -36,6 +38,8 @@ class RedisRateLimiter(RateLimiter):
     def __init__(self, client: Any, clock: Any = time.time):
         self._redis = client
         self._clock = clock
+        # Used while Redis is unreachable: limits stay on, counted per process instead of shared.
+        self._fallback = MemoryRateLimiter(clock)
 
     def allow(self, name: str, key: str, limit: int, window_seconds: int) -> bool:
         window = int(self._clock() // window_seconds)
@@ -45,7 +49,8 @@ class RedisRateLimiter(RateLimiter):
             pipe.incr(redis_key)
             pipe.expire(redis_key, window_seconds * 2)
             count = pipe.execute()[0]
-        except Exception:  # noqa: BLE001 - if Redis is down, fail open; lockout still applies
-            log.warning("rate limiter unavailable; allowing the request")
-            return True
+        except Exception:  # noqa: BLE001 - Redis is down: keep limiting in this process, never switch limits off
+            log.warning("rate limiter unavailable; using the in-process limit")
+            telemetry.count("errors", code="rate_limiter_down")
+            return self._fallback.allow(name, key, limit, window_seconds)
         return int(count) <= limit

@@ -7,7 +7,7 @@ import secrets
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, MultiFernet
 
 from api.common_passwords import COMMON_BASES, KEYBOARD_RUNS
 from api.config import Settings
@@ -70,13 +70,24 @@ def same_secret(a: str, b: str) -> bool:
 
 
 class SecretBox:
-    """Encrypts the TOTP secrets stored in the database."""
+    """Encrypts the TOTP secrets stored in the database.
+
+    `key` is one Fernet key, or several separated by commas. The first one encrypts; every one decrypts. To rotate:
+    put the new key first, run `python -m api.users reencrypt-totp` (it rewrites every stored secret with the first
+    key), then drop the old key."""
 
     def __init__(self, key: str):
-        self._fernet = Fernet(key.encode())
+        keys = [Fernet(k.strip().encode()) for k in key.split(",") if k.strip()]
+        if not keys:
+            raise ValueError("TOTP_ENCRYPTION_KEY has no key in it")
+        self._fernet = MultiFernet(keys)
 
     def encrypt(self, plain: str) -> str:
         return self._fernet.encrypt(plain.encode()).decode()
 
     def decrypt(self, token: str) -> str:
         return self._fernet.decrypt(token.encode()).decode()
+
+    def reencrypt(self, token: str) -> str:
+        """The same secret, encrypted with the first key."""
+        return self._fernet.rotate(token.encode()).decode()

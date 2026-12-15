@@ -84,9 +84,12 @@ async function start(): Promise<void> {
         secure_cookie: location.protocol === "https:",
         person_profiles: "identified_only", // no profile is built for anonymous visitors
         disable_surveys: true,
+        // Session replay stays off whatever the PostHog project says: it would record emails, file and collection
+        // names and admin pages. If it is ever wanted, all text is masked rather than a list of classes.
+        disable_session_recording: true,
         session_recording: {
           maskAllInputs: true,
-          maskTextSelector: ".md, .bubble, .ph-mask, textarea",
+          maskTextSelector: "*",
         },
       });
       client = posthog as unknown as Client;

@@ -93,7 +93,9 @@ def _ensure_schema(url: str) -> None:
     engine = create_engine(url)
     inspector = inspect(engine)
     cols = {c["name"] for c in inspector.get_columns("collections")} if inspector.has_table("collections") else set()
-    if "monthly_budget_usd" not in cols:  # the newest column; an older schema is rebuilt from the migrations
+    with engine.connect() as c:
+        has_truncate_guard = c.execute(text("SELECT 1 FROM pg_trigger WHERE tgname = 'audit_log_no_truncate'")).first()
+    if "monthly_budget_usd" not in cols or not has_truncate_guard:  # an older schema is rebuilt from the migrations
         with engine.begin() as c:
             c.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
         subprocess.run(
@@ -101,7 +103,10 @@ def _ensure_schema(url: str) -> None:
         )
     with engine.begin() as c:
         names = ", ".join(t.name for t in Base.metadata.sorted_tables)
+        # The audit log refuses TRUNCATE on purpose; a test database is the one place it is switched off.
+        c.execute(text("ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_truncate"))
         c.execute(text(f"TRUNCATE {names} CASCADE"))
+        c.execute(text("ALTER TABLE audit_log ENABLE TRIGGER audit_log_no_truncate"))
     engine.dispose()
 
 

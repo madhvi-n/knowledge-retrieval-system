@@ -74,9 +74,17 @@ def current_user_any_state(request: Request, db: Annotated[DbSession, Depends(ge
 
 
 def require_role(minimum: str) -> Callable[..., Auth]:
-    def dependency(auth: Annotated[Auth, Depends(current_user)]) -> Auth:
+    def dependency(request: Request, auth: Annotated[Auth, Depends(current_user)]) -> Auth:
         if not has_role(auth.user, minimum):
             raise HTTPException(403, "You don't have permission to do that.")
+        if minimum == "admin" and request.app.state.settings.require_admin_totp and not auth.user.totp_enabled:
+            raise HTTPException(
+                403,
+                detail={
+                    "code": "two_step_required",
+                    "message": "Turn on two-step codes on your Account page to use the admin pages.",
+                },
+            )
         return auth
 
     return dependency

@@ -2,3 +2,7 @@
 111dfe1fbd9a6a97db5cc532a430ad4308989c55:docs/decisions.md:generic-api-key:128
 # False positive: the id of Azure's built-in 'Key Vault Secrets User' role, which is public documentation, not a secret.
 d310b05eb632cbce7d66f2d66895353afbb4ce5a:infra/modules/keyvault.bicep:generic-api-key:11
+# False positives: SHA-256 digests of the pinned model files in models.lock.json, which are public checksums, not secrets.
+7c74cd73abad1cdaa330e43b964e70d9c21e2096:models.lock.json:generic-api-key:8
+7c74cd73abad1cdaa330e43b964e70d9c21e2096:models.lock.json:generic-api-key:9
+7c74cd73abad1cdaa330e43b964e70d9c21e2096:models.lock.json:generic-api-key:10
