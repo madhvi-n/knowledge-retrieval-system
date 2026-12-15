@@ -126,7 +126,7 @@ services:
     depends_on: {api: {condition: service_healthy}}
   postgres:
     <<: *hardening
-    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     # The entrypoint starts as root, fixes ownership of the data folder and steps down to `postgres`.
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     read_only: true
