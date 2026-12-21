@@ -46,7 +46,7 @@ Nothing about your Azure subscription, machine or people is written into the rep
 | Playwright remote checks | `REMOTE_URL`, `REMOTE_ADMIN_EMAIL`, `REMOTE_ADMIN_PASSWORD` | The address to check and an admin to sign in with |
 | GitHub environment `production` (secrets) | `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` | The VM's address, the deploy user, its private key and the VM's pinned host key |
 | GitHub environment `production` (secrets) | `VM_HOME`, `VM_USER`, `VM_FOLDER` | Where the folder is on the VM and who owns it (see "The home folder"). Secrets, not variables: the repository is public and variables print in the Actions logs |
-| `.env` on the VM | `COMPOSE_PROJECT_NAME`, `ALLOWED_HOSTS`, `SITE_ADDRESS`, `WEB_PORT`, ... | See `deploy/vm/.env.example` |
+| `.env` on the VM | `COMPOSE_PROJECT_NAME`, `ALLOWED_HOSTS`, `SITE_ADDRESS`, `WEB_PORT`, `PROXY_NETWORK`, ... | See `deploy/vm/.env.example` |
 
 The images are pushed to `ghcr.io/<repository owner>/retriv-api` and `retriv-web`; the owner is taken from the repository.
 
@@ -150,6 +150,7 @@ admin rights on the GitHub repository.
    gh secret set VM_HOME --env production --body /home/<owner-home>   # the owner's home from step 1
    gh secret set VM_USER --env production --body <owner>              # the owner, for example alice@example.com
    gh secret set VM_FOLDER --env production --body <folder>           # the folder under it (default: retriv)
+   gh secret set PROD_URL --env production --body https://<public-address>  # checked from outside after each deploy (optional)
 
    rm ./retriv_deploy_key
    ```
@@ -253,5 +254,11 @@ az ssh vm -g <resource-group> -n <vm-name> -- -L 18081:127.0.0.1:8081
 # then open http://localhost:18081
 ```
 
-Public HTTPS would need ports 80 and 443. Another app may hold them, so that needs its owner's agreement (a Retriv site in
-their reverse proxy) or an outbound tunnel such as ngrok, which opens no ports.
+Public HTTPS needs ports 80 and 443, which another app's reverse proxy may hold. Then that proxy serves Retriv too (a
+site in its configuration, agreed with its owner) and reaches the web container by name, `<project>-web-1:80`, over a
+Docker network the two share. Name that network in `.env` as `PROXY_NETWORK`: recreating the web container (every
+deploy does) drops it from any network the Compose file does not declare, and `retriv.sh` joins it again after each
+start. Without it the public address answers 502 while the app itself is healthy. Set `PROD_URL` (above) so the deploy
+also checks the public address from outside and fails if it does not answer.
+
+Without such a proxy, an outbound tunnel such as ngrok opens no ports.

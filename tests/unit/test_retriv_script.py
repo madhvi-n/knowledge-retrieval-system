@@ -17,6 +17,7 @@ echo "project:$COMPOSE_PROJECT_NAME" >>"$STUB_LOG"
 case "$args" in
   *"ps -q "*) echo cid ;;
   "inspect -f {{.State.Status}}"*) echo "${WORKER_STATE:-running}" ;;
+  "inspect -f {{range"*) printf '%s\n' ${WEB_NETWORKS:-project_front} ;;
   inspect*) echo healthy ;;
   *pg_dump*) [ -n "${FAIL_DUMP:-}" ] && exit 1; echo DUMPDATA ;;
   *"pg_restore --list"*) cat >/dev/null ;;
@@ -194,3 +195,24 @@ def test_prune_only_touches_this_projects_images_never_the_shared_build_cache(vm
     calls = " | ".join(log(vm))
     assert "image prune -f --filter label=com.docker.compose.project=retriv" in calls
     assert "builder prune" not in calls and "system prune" not in calls
+
+
+def test_the_web_container_joins_the_proxy_network_again_after_a_start(vm: Path) -> None:
+    # Another app's reverse proxy reaches the web container by name over PROXY_NETWORK; a recreated container left it.
+    (vm / ".env").write_text("POSTGRES_PASSWORD=x\nPROXY_NETWORK=project_default\n")
+    result = run(vm, "deploy", str(release(vm, "one")))
+    assert result.returncode == 0, result.stderr
+    assert "network connect project_default cid" in log(vm)
+
+
+def test_a_web_container_already_on_the_proxy_network_is_left_alone(vm: Path) -> None:
+    (vm / ".env").write_text("POSTGRES_PASSWORD=x\nPROXY_NETWORK=project_default\n")
+    result = run(vm, "deploy", str(release(vm, "one")), WEB_NETWORKS="project_front project_default")
+    assert result.returncode == 0, result.stderr
+    assert not any("network connect" in line for line in log(vm))
+
+
+def test_without_a_proxy_network_nothing_is_connected(vm: Path) -> None:
+    result = run(vm, "deploy", str(release(vm, "one")))
+    assert result.returncode == 0, result.stderr
+    assert not any("network connect" in line or "Networks" in line for line in log(vm))

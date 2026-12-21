@@ -103,6 +103,15 @@ jobs:
           exit $status
       - name: Check it answers
         run: ssh vm "curl -fsS http://127.0.0.1:8081/api/health/ready" < /dev/null
+      - name: Check it answers from outside (the public address, through the reverse proxy)
+        env:
+          PROD_URL: ${{ secrets.PROD_URL }}
+        run: |
+          [ -n "$PROD_URL" ] || { echo "PROD_URL is not set, skipping the outside check"; exit 0; }
+          url="${PROD_URL%/}/api/health/ready"
+          code=$(curl -sS --max-time 20 --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null -w '%{http_code}' "$url" || true)
+          echo "GET $url -> $code"
+          [ "$code" = 200 ] || { echo "::error::the app runs on the VM but the public address answers $code (is the web container on the proxy's network? PROXY_NETWORK in .env)"; exit 1; }
       - name: Remove the deploy key
         if: always()
         run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts ~/.ssh/config
