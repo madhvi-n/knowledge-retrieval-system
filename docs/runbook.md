@@ -12,7 +12,7 @@ logs it, and the traces carry only counts, durations, model names and error type
 The live deployment is the `production` environment on the VM, described in [deployment.md](deployment.md).
 
 - A change that merges to `main` and passes CI (including the evals job) is built into images, scanned, and deployed
-  by the `deploy-vm` workflow once the `production` environment approves it (if a required reviewer is set).
+  by the `deploy` workflow once the `production` environment approves it (if a required reviewer is set).
 - A deployment that fails its health check leaves the previous release running: `retriv.sh` starts it again.
 - Database changes are **forward-only and additive**: a new release must work with the previous release's
   code, so a rollback never needs a database rollback. A change that removes or renames something is done in
@@ -20,7 +20,7 @@ The live deployment is the `production` environment on the VM, described in [dep
 
 ## Roll back
 
-Actions, **rollback-vm**, Run workflow (on `main`), give a reason and leave the version empty; or on the VM
+Actions, **rollback**, Run workflow (on `main`), give a reason and leave the version empty; or on the VM
 `retriv.sh rollback`. It starts the previous release's images again (they are still on the machine), so nothing is
 pulled or rebuilt. If there is no earlier release it stops and changes nothing. To go back further, give a published
 version (`vX.Y.Z`) whose folder is still on the VM; the last five are kept.
@@ -69,7 +69,7 @@ What each secret in the VM's `.env` does, and what rotating it really changes:
 | `ANTHROPIC_API_KEY` and other model keys | Spend at the vendor | Revoke the old one at the vendor first, put the new one in `.env`, redeploy. |
 
 All of them live in one file, `~/<folder>/.env` (mode 600). After editing it, `~/<folder>/retriv.sh deploy` on the
-current release, or run the **deploy-vm** workflow, recreates the containers with the new values.
+current release, or run the **deploy** workflow, recreates the containers with the new values.
 
 **Suspected compromise of an account or a session:**
 

@@ -9,7 +9,7 @@ live on the same machine and own ports 80 and 443. Nothing here stops, restarts 
 The Playwright deployment ran end to end against the VM: 11 of 11 steps passed, including the browser checks through
 the SSH tunnel (sign-in, every admin page against the real API, upload, processing, a streamed answer with a cited
 source, security headers, no browser errors) and a final check that the other apps' containers were exactly as before.
-The GitHub Actions path (`deploy-vm.yml`, `retriv.sh`, images from GHCR) is written but **has not completed a run yet**: it
+The GitHub Actions path (`deploy.yml`, `retriv.sh`, images from GHCR) is written but **has not completed a run yet**: it
 needs the deploy user, key and secrets below. Answers use the offline stand-in model until `ANTHROPIC_API_KEY` is given.
 
 ## What is on the VM
@@ -54,7 +54,7 @@ The images are pushed to `ghcr.io/<repository owner>/retriv-api` and `retriv-web
 
 | | How | When |
 | --- | --- | --- |
-| **GitHub Actions** (`.github/workflows/deploy-vm.yml`) | Push a version tag (`git tag -a v1.0.0 -m v1.0.0 && git push origin v1.0.0`, see [releases.md](releases.md)), then approve the deploy. Roll back with `rollback-vm.yml` | Normal use. Builds the images in CI |
+| **GitHub Actions** (`.github/workflows/deploy.yml`) | Push a version tag (`git tag -a v1.0.0 -m v1.0.0 && git push origin v1.0.0`, see [releases.md](releases.md)), then approve the deploy. Roll back with `rollback.yml` | Normal use. Builds the images in CI |
 | **Playwright** (`web/e2e-deploy`) | `cd web && npx playwright test -c playwright.deploy.config.ts` | First-time setup from a laptop (creates the folder, the `.env` with fresh secrets and the admin), and a full browser check. Builds the images on the VM from the copied source |
 
 The Playwright set-up runs every step through `az ssh vm` as you. The pipeline uses plain SSH as its own deploy user,
@@ -84,11 +84,11 @@ Nothing deploys when `main` changes; only a tag does. A merged pull request wait
    failure starts the previous release again. Data volumes are never touched.
 4. **Publish.** Only a version that deployed gets a GitHub Release, so every release on the Releases page is one
    that ran in production.
-5. **Rollback.** Actions, **rollback-vm**, Run workflow (on `main`), with a reason. Leave the version empty to start
+5. **Rollback.** Actions, **rollback**, Run workflow (on `main`), with a reason. Leave the version empty to start
    the release before the current one (its images are still on the VM), or give a published `vX.Y.Z` whose folder
    is still on the VM. On the VM itself: `retriv.sh rollback`. A rollback also waits for approval.
 6. **A failed deploy.** Fix the cause on `main`, bump the patch version and tag again; or, if nothing in the
-   repository was wrong (the VM was down, say), Actions, **deploy-vm**, Run workflow with the tag as the ref.
+   repository was wrong (the VM was down, say), Actions, **deploy**, Run workflow with the tag as the ref.
 
 `retriv.sh` keeps the last five releases and records `current` and `previous` in `state/`. On the VM:
 `~/<username>/retriv.sh status`.

@@ -1,4 +1,4 @@
-name: deploy-vm
+name: deploy
 
 # Deploys a release to the shared Azure VM when a version tag is pushed (docs/releases.md):
 #   git tag -a v1.0.0 -m v1.0.0 && git push origin v1.0.0
@@ -8,9 +8,9 @@ name: deploy-vm
 #                <version>, <major>.<minor> and sha-<commit>, and record their digests.
 #   3. deploy  - after approval, reach the VM over plain SSH with a deploy key, hand it the digests, and let retriv.sh
 #                pull them, start them, wait for health and go back on failure.
-#   4. publish - only a version that deployed gets a GitHub Release (with the image digests); rollback-vm.yml offers
+#   4. publish - only a version that deployed gets a GitHub Release (with the image digests); rollback.yml offers
 #                only those.
-# To re-run a failed deploy of a tag: Actions > deploy-vm > Run workflow, and choose the tag (not a branch) as the ref.
+# To re-run a failed deploy of a tag: Actions > deploy > Run workflow, and choose the tag (not a branch) as the ref.
 # It only ever touches the VM_FOLDER folder and the Retriv Compose project on the VM. Setup: docs/deployment.md.
 on:
   push:
@@ -20,7 +20,7 @@ on:
 permissions:
   contents: read
 
-# One production change at a time, shared with rollback-vm.yml. A running deploy is never cancelled.
+# One production change at a time, shared with rollback.yml. A running deploy is never cancelled.
 concurrency:
   group: production-deploy
   cancel-in-progress: false

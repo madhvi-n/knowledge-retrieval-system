@@ -1,7 +1,7 @@
 # Releases
 
 A release is a version tag, and a tag is how production gets deployed. Pushing `vX.Y.Z` runs
-`.github/workflows/deploy-vm.yml`, which checks the tag, builds and scans the API and web images, waits for you to
+`.github/workflows/deploy.yml`, which checks the tag, builds and scans the API and web images, waits for you to
 approve, deploys them to the VM, and only then creates a GitHub Release. Merging to `main` alone deploys nothing.
 
 ## Versions
@@ -28,7 +28,7 @@ image as `APP_VERSION`, which telemetry reports as `service.version`; a local bu
    git tag -a v1.0.1 -m "v1.0.1" && git push origin v1.0.1
    ```
 
-4. Watch the **deploy-vm** run in the Actions tab. If CI on `main` is still running it waits for it (up to 25 minutes).
+4. Watch the **deploy** run in the Actions tab. If CI on `main` is still running it waits for it (up to 25 minutes).
 5. When it reaches **Deploy to production**, open **Review deployments** and approve.
 6. The release appears under Releases when the deploy has succeeded.
 
@@ -38,7 +38,7 @@ image as `APP_VERSION`, which telemetry reports as `service.version`; a local bu
 | --- | --- | --- |
 | **verify** | The tag is not on `main`, the versions differ, or CI did not pass on that commit | Nothing was built. Fix it, delete the tag (`git push origin :refs/tags/v1.0.1 && git tag -d v1.0.1`) and tag again |
 | **build** | A build or a critical, fixable vulnerability (Trivy) | Nothing was deployed. Fix it on `main`, bump the patch version, tag again |
-| **deploy** | The VM could not be reached, or the new release did not become healthy | `retriv.sh` has already started the previous release again. If the cause was the VM, Actions > **deploy-vm** > Run workflow with the tag as the ref; if it was the code, fix it, bump the patch version and tag again |
+| **deploy** | The VM could not be reached, or the new release did not become healthy | `retriv.sh` has already started the previous release again. If the cause was the VM, Actions > **deploy** > Run workflow with the tag as the ref; if it was the code, fix it, bump the patch version and tag again |
 | **publish** | The deploy succeeded but the release page was not created | Re-run the failed job |
 
 A version is never re-used for different code: once a tag has been deployed, a fix gets the next patch number.
