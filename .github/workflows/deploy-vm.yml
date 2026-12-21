@@ -140,6 +140,7 @@ jobs:
     environment: production
     permissions:
       contents: read
+      packages: read # the VM pulls the private images with this job's token
     env: &vm_folder
       VM_HOME: ${{ secrets.VM_HOME }}
       VM_USER: ${{ secrets.VM_USER }}
