@@ -148,7 +148,10 @@ services:
     mem_limit: 256m
     cpus: 0.5
     # Only a cache and the rate-limit counters live here, so nothing is written to disk. The password comes from .env.
-    command: sh -c 'exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no'
+    # --dir /tmp: the image's /data volume survives a container being recreated, and a dump.rdb an older set-up saved
+    # there (owned by uid 999, mode 600) cannot be read once all capabilities are dropped, so Redis would refuse to
+    # start. Nothing is saved, so start from an empty folder instead.
+    command: sh -c 'exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no --dir /tmp'
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
       REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}  # lets redis-cli authenticate without a flag
