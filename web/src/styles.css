@@ -516,6 +516,25 @@ label.lbl {
   --sources-width: 0px;
 }
 
+/* Each column keeps its own track. A hidden conversation list is display: none, so without this the answer column
+   would slide into the list's empty track and the sources column would land on top of the header. */
+@media (min-width: 1024px) {
+  .ask > .convs {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .ask > .convcol {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .ask > .sources {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
+
 .convs {
   border-right: 1px solid var(--line);
   background: var(--panel);
@@ -596,6 +615,12 @@ label.lbl {
   padding: 10px 16px;
   border-bottom: 1px solid var(--line);
   min-height: 52px;
+}
+
+/* The buttons keep their size; the title gives way (it ellipsises) when the column is narrow. */
+.convhead .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .convhead h1 {
