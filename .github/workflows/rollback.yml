@@ -1,0 +1,117 @@
+name: rollback
+
+# Puts an earlier release back on the shared Azure VM. Started by hand only: Actions > rollback > Run workflow (on main).
+#   version empty   start the release before the current one again (retriv.sh rollback); its images are still on the VM
+#   version vX.Y.Z  start that version again. It must have a GitHub Release (deploy.yml publishes one only after a
+#                   successful deploy), and its release folder must still be on the VM (retriv.sh keeps the last five)
+# Data is kept: migrations are additive, and retriv.sh takes a backup before starting an earlier version.
+# Like a deploy it waits for approval on the `production` environment. Setup: docs/deployment.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to go back to (vX.Y.Z). Empty: the release before the current one"
+        type: string
+        required: false
+      reason:
+        description: Why (recorded in the run summary)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# One production change at a time, shared with deploy.yml.
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read # read the GitHub Release of the version
+      packages: read # the VM may need to pull that version's images again
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      REASON: ${{ inputs.reason }}
+      VM_HOME: ${{ secrets.VM_HOME }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_FOLDER: ${{ secrets.VM_FOLDER || 'retriv' }}
+    steps:
+      - name: Record the reason, and check the version was released
+        run: |
+          printf '### Rollback to %s\n\n%s\n' "${VERSION:-the previous release}" "$REASON" >> "$GITHUB_STEP_SUMMARY"
+          [ -z "$VERSION" ] && exit 0
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$VERSION' is not a version (vX.Y.Z)"; exit 1; }
+          gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null \
+            || { echo "::error::$VERSION has no GitHub Release, so it never deployed successfully"; exit 1; }
+      - name: Install the deploy key and the pinned host key
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          [ -n "$DEPLOY_HOST" ] && [ -n "$DEPLOY_USER" ] && [ -n "$DEPLOY_SSH_KEY" ] && [ -n "$DEPLOY_KNOWN_HOSTS" ] \
+            || { echo "::error::set DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY and DEPLOY_KNOWN_HOSTS as secrets on the production environment"; exit 1; }
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::DEPLOY_HOST is not a plain host name or address"; exit 1; }
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9._-]*$ ]] || { echo "::error::DEPLOY_USER is not a user name"; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host vm
+            HostName $DEPLOY_HOST
+            User $DEPLOY_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 20
+          EOF
+          chmod 600 ~/.ssh/config
+      - name: Start the earlier release
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          [[ "$VM_FOLDER" =~ ^[A-Za-z0-9._-]+$ && "$VM_FOLDER" != .* ]] || { echo "::error::VM_FOLDER is not a plain folder name"; exit 1; }
+          [[ -z "$VM_HOME" || "$VM_HOME" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "::error::VM_HOME must be an absolute path"; exit 1; }
+          [[ -z "$VM_USER" || "$VM_USER" =~ ^[a-z_][a-z0-9._@-]*$ ]] || { echo "::error::VM_USER is not a user name"; exit 1; }
+          [ -z "$VM_USER" ] || [ -n "$VM_HOME" ] || { echo "::error::set VM_HOME together with VM_USER"; exit 1; }
+          base="${VM_HOME:-\$HOME}/$VM_FOLDER"
+          as_owner=""
+          [ -z "$VM_USER" ] || as_owner="sudo -u $VM_USER "
+          if [ -z "$VERSION" ]; then
+            ssh vm "${as_owner}$base/retriv.sh rollback" < /dev/null
+            exit
+          fi
+          rel="$base/releases/$VERSION" # checked above: vX.Y.Z
+          ssh vm "${as_owner}test -f $rel/release.env" < /dev/null \
+            || { echo "::error::$VERSION is no longer on the VM (retriv.sh keeps the last five releases); deploy it again from its tag"; exit 1; }
+          # Its images may have been pruned, so let the VM pull them (by digest, from release.env) with this job's token.
+          printf '%s' "$REGISTRY_TOKEN" | ssh vm "sudo docker login ghcr.io -u $REGISTRY_USER --password-stdin >/dev/null"
+          status=0
+          ssh vm "${as_owner}$base/retriv.sh deploy $rel" < /dev/null || status=$?
+          ssh vm "sudo docker logout ghcr.io >/dev/null" < /dev/null || true
+          exit $status
+      - name: Check it answers
+        run: ssh vm "curl -fsS http://127.0.0.1:8081/api/health/ready" < /dev/null
+      - name: Check it answers from outside (the public address, through the reverse proxy)
+        env:
+          PROD_URL: ${{ secrets.PROD_URL }}
+        run: |
+          [ -n "$PROD_URL" ] || { echo "PROD_URL is not set, skipping the outside check"; exit 0; }
+          url="${PROD_URL%/}/api/health/ready"
+          code=$(curl -sS --max-time 20 --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null -w '%{http_code}' "$url" || true)
+          echo "GET $url -> $code"
+          [ "$code" = 200 ] || { echo "::error::the app runs on the VM but the public address answers $code (is the web container on the proxy's network? PROXY_NETWORK in .env)"; exit 1; }
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts ~/.ssh/config

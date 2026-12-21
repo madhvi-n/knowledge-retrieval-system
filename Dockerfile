@@ -26,6 +26,10 @@ COPY db db
 COPY worker worker
 # /data holds uploaded files and the local search index; compose mounts one volume there for api and worker.
 RUN useradd --system app && mkdir -p /data/files /data/index && chown -R app /data
+# The release version (deploy.yml passes it from the tag), reported by telemetry as service.version. Last, so a new
+# version does not rebuild the layers above.
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION}
 USER app
 EXPOSE 8000
 CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -154,11 +154,14 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    push["Push to main"] --> ci["CI<br/>lint, tests, evals gate,<br/>browser tests, secret + image scans"]
-    ci --> build["Build API and web images<br/>Trivy scan, push to GHCR"]
-    build --> ssh["ssh with the deploy key<br/>(no Azure sign-in)"]
+    push["Merge to main"] --> ci["CI<br/>lint, tests, evals gate,<br/>browser tests, secret + image scans"]
+    ci --> tag["Push a vX.Y.Z tag"]
+    tag --> build["Build API and web images<br/>Trivy scan, push to GHCR"]
+    build --> approve["Approve the deploy<br/>(production environment)"]
+    approve --> ssh["ssh with the deploy key<br/>(no Azure sign-in)"]
     ssh --> deploy["retriv.sh deploy<br/>backup, pull images by digest,<br/>start, health check"]
     deploy -- "health check fails" --> back["Previous release<br/>starts again"]
+    deploy -- "healthy" --> release["GitHub Release<br/>for the tag"]
 ```
 
 The deploy needs a one-time deploy user and key on the VM, stored as GitHub secrets; see [docs/deployment.md](docs/deployment.md).
@@ -329,7 +332,7 @@ It writes `report.json` and `report.html` (thresholds, results by question type,
 
 ## Azure, security and operating it
 
-- **[docs/deployment.md](docs/deployment.md):** the deployment: the shared Azure VM (Playwright and GitHub Actions), what is on the VM, backups, rollback and the one-time Azure sign-in.
+- **[docs/deployment.md](docs/deployment.md):** the deployment: the shared Azure VM (Playwright and GitHub Actions), what is on the VM, backups, rollback and the one-time deploy user and key.
 - **[docs/azure.md](docs/azure.md):** the Azure Container Apps design (Postgres, AI Search, Blob Storage, Service Bus,
   Redis, Key Vault) and the settings that choose it (`SEARCH_BACKEND`, `FILE_STORE`, `JOB_QUEUE`). A design reference: the
   VM is the deployment, and none of this is deployed.

@@ -9,7 +9,7 @@ live on the same machine and own ports 80 and 443. Nothing here stops, restarts 
 The Playwright deployment ran end to end against the VM: 11 of 11 steps passed, including the browser checks through
 the SSH tunnel (sign-in, every admin page against the real API, upload, processing, a streamed answer with a cited
 source, security headers, no browser errors) and a final check that the other apps' containers were exactly as before.
-The GitHub Actions path (`deploy-vm.yml`, `retriv.sh`, images from GHCR) is written but **has not completed a run yet**: it
+The GitHub Actions path (`deploy.yml`, `retriv.sh`, images from GHCR) is written but **has not completed a run yet**: it
 needs the deploy user, key and secrets below. Answers use the offline stand-in model until `ANTHROPIC_API_KEY` is given.
 
 ## What is on the VM
@@ -18,7 +18,7 @@ needs the deploy user, key and secrets below. Answers use the offline stand-in m
 ~/<username>/
 ├── deploy/vm/          # compose file, .env (secrets, mode 600, never committed)
 ├── retriv.sh           # deploy / rollback / status (from the pipeline)
-├── releases/<commit>/  # one folder per release; the last five are kept
+├── releases/<vX.Y.Z>/  # one folder per release; the last five are kept
 └── state/              # current, previous, history.log
 ```
 
@@ -46,7 +46,7 @@ Nothing about your Azure subscription, machine or people is written into the rep
 | Playwright remote checks | `REMOTE_URL`, `REMOTE_ADMIN_EMAIL`, `REMOTE_ADMIN_PASSWORD` | The address to check and an admin to sign in with |
 | GitHub environment `production` (secrets) | `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` | The VM's address, the deploy user, its private key and the VM's pinned host key |
 | GitHub environment `production` (secrets) | `VM_HOME`, `VM_USER`, `VM_FOLDER` | Where the folder is on the VM and who owns it (see "The home folder"). Secrets, not variables: the repository is public and variables print in the Actions logs |
-| `.env` on the VM | `COMPOSE_PROJECT_NAME`, `ALLOWED_HOSTS`, `SITE_ADDRESS`, `WEB_PORT`, ... | See `deploy/vm/.env.example` |
+| `.env` on the VM | `COMPOSE_PROJECT_NAME`, `ALLOWED_HOSTS`, `SITE_ADDRESS`, `WEB_PORT`, `PROXY_NETWORK`, ... | See `deploy/vm/.env.example` |
 
 The images are pushed to `ghcr.io/<repository owner>/retriv-api` and `retriv-web`; the owner is taken from the repository.
 
@@ -54,7 +54,7 @@ The images are pushed to `ghcr.io/<repository owner>/retriv-api` and `retriv-web
 
 | | How | When |
 | --- | --- | --- |
-| **GitHub Actions** (`.github/workflows/deploy-vm.yml`) | Runs by itself after CI passes on `main`; or Actions, **deploy-vm**, Run workflow (choose `deploy` or `rollback`) | Normal use. Builds the images in CI |
+| **GitHub Actions** (`.github/workflows/deploy.yml`) | Push a version tag (`git tag -a v1.0.0 -m v1.0.0 && git push origin v1.0.0`, see [releases.md](releases.md)), then approve the deploy. Roll back with `rollback.yml` | Normal use. Builds the images in CI |
 | **Playwright** (`web/e2e-deploy`) | `cd web && npx playwright test -c playwright.deploy.config.ts` | First-time setup from a laptop (creates the folder, the `.env` with fresh secrets and the admin), and a full browser check. Builds the images on the VM from the copied source |
 
 The Playwright set-up runs every step through `az ssh vm` as you. The pipeline uses plain SSH as its own deploy user,
@@ -63,21 +63,32 @@ so it needs no Azure sign-in.
 ## What the pipeline does
 
 ```
-CI passes on main
-  └─ build   build the API and web images once → scan (Trivy, fixable criticals fail) → push to GHCR → record digests
-  └─ deploy  ssh with the deploy key → copy compose + retriv.sh and a release.env holding the two digests
-             → docker login with this job's own short-lived token → retriv.sh deploy → docker logout → /api/health
+a vX.Y.Z tag is pushed
+  └─ verify   the tag is on main, matches pyproject.toml and web/package.json, and CI passed on that commit
+  └─ build    build the API and web images once → scan (Trivy, fixable criticals fail) → push to GHCR → record digests
+  └─ deploy   waits for a reviewer to approve (the production environment)
+              → ssh with the deploy key → copy compose + retriv.sh and a release.env holding the two digests
+              → docker login with this job's own short-lived token → retriv.sh deploy → docker logout → /api/health
+  └─ publish  a GitHub Release for the tag, with the image digests (only when the deploy succeeded)
 ```
 
+Nothing deploys when `main` changes; only a tag does. A merged pull request waits on `main` until you tag it.
+
 1. **Build (GitHub-hosted runner).** `ghcr.io/<owner>/retriv-api` (also runs the worker) and `retriv-web`, tagged
-   with the commit and referred to afterwards only by digest. What CI tested is exactly what runs.
-2. **Deploy.** Only the Compose file and scripts travel to `~/<username>/releases/<commit>/`; the code is
+   `<version>`, `<major>.<minor>` and `sha-<commit>`, and referred to afterwards only by digest. What CI tested is
+   exactly what runs.
+2. **Deploy.** Only the Compose file and scripts travel to `~/<username>/releases/<vX.Y.Z>/`; the code is
    already in the images. The registry is private, so the job hands the VM its own token (valid only while the job
    runs) to pull with, then logs out again. No registry password is stored anywhere.
 3. **`retriv.sh deploy`** pulls the images, starts them, waits up to 5 minutes for the API to report healthy, and on
    failure starts the previous release again. Data volumes are never touched.
-4. **Rollback.** `retriv.sh rollback`, or Actions, **deploy-vm**, Run workflow, `rollback`. The previous images are
-   still on the VM, so nothing is pulled or rebuilt.
+4. **Publish.** Only a version that deployed gets a GitHub Release, so every release on the Releases page is one
+   that ran in production.
+5. **Rollback.** Actions, **rollback**, Run workflow (on `main`), with a reason. Leave the version empty to start
+   the release before the current one (its images are still on the VM), or give a published `vX.Y.Z` whose folder
+   is still on the VM. On the VM itself: `retriv.sh rollback`. A rollback also waits for approval.
+6. **A failed deploy.** Fix the cause on `main`, bump the patch version and tag again; or, if nothing in the
+   repository was wrong (the VM was down, say), Actions, **deploy**, Run workflow with the tag as the ref.
 
 `retriv.sh` keeps the last five releases and records `current` and `previous` in `state/`. On the VM:
 `~/<username>/retriv.sh status`.
@@ -139,14 +150,29 @@ admin rights on the GitHub repository.
    gh secret set VM_HOME --env production --body /home/<owner-home>   # the owner's home from step 1
    gh secret set VM_USER --env production --body <owner>              # the owner, for example alice@example.com
    gh secret set VM_FOLDER --env production --body <folder>           # the folder under it (default: retriv)
+   gh secret set PROD_URL --env production --body https://<public-address>  # checked from outside after each deploy (optional)
 
    rm ./retriv_deploy_key
    ```
 
    The `AZURE_*` and `VM_*` variables an earlier version of this workflow used are no longer read; delete them
    (`gh variable delete <name> --env production`).
+5. **GitHub: who may deploy, and from where.** On the `production` environment (Settings > Environments), add yourself
+   as a required reviewer, and allow deployments from the `main` branch (rollbacks) and tags matching `v*` (deploys):
 
-Until steps 2 to 4 are done the workflow builds and scans the images, then stops at "Install the deploy key" and
+   ```bash
+   repo=<owner>/<repo>
+   gh api -X PUT repos/$repo/environments/production --input - <<EOF
+   {"reviewers": [{"type": "User", "id": $(gh api user -q .id)}],
+    "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+   EOF
+   gh api repos/$repo/environments/production/deployment-branch-policies -f name=main -f type=branch
+   gh api repos/$repo/environments/production/deployment-branch-policies -f name='v*' -f type=tag
+   ```
+
+   Each deploy then waits under **Review deployments** in the run until you approve it.
+
+Until steps 2 to 5 are done the workflow builds and scans the images, then stops at "Install the deploy key" and
 changes nothing on the VM.
 
 **The home folder.** The pipeline signs in as `retriv-deploy`, so its `~` is not the home folder the Playwright set-up
@@ -228,5 +254,11 @@ az ssh vm -g <resource-group> -n <vm-name> -- -L 18081:127.0.0.1:8081
 # then open http://localhost:18081
 ```
 
-Public HTTPS would need ports 80 and 443. Another app may hold them, so that needs its owner's agreement (a Retriv site in
-their reverse proxy) or an outbound tunnel such as ngrok, which opens no ports.
+Public HTTPS needs ports 80 and 443, which another app's reverse proxy may hold. Then that proxy serves Retriv too (a
+site in its configuration, agreed with its owner) and reaches the web container by name, `<project>-web-1:80`, over a
+Docker network the two share. Name that network in `.env` as `PROXY_NETWORK`: recreating the web container (every
+deploy does) drops it from any network the Compose file does not declare, and `retriv.sh` joins it again after each
+start. Without it the public address answers 502 while the app itself is healthy. Set `PROD_URL` (above) so the deploy
+also checks the public address from outside and fails if it does not answer.
+
+Without such a proxy, an outbound tunnel such as ngrok opens no ports.

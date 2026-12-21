@@ -128,6 +128,16 @@ start() {
   else
     compose "$1" up -d --build --remove-orphans api worker web postgres redis
   fi
+  # A reverse proxy owned by another app on the machine (for example the Caddy that holds ports 80 and 443) reaches the
+  # web container by name over a Docker network it shares with it, named by PROXY_NETWORK in .env. Recreating the
+  # container drops it from every network the Compose file does not name, so join that one again after each start.
+  local proxy_net id
+  proxy_net="$(sed -n 's/^PROXY_NETWORK=//p' "$ROOT/.env" | tail -n 1 | tr -d '"')"
+  if [ -n "$proxy_net" ]; then
+    id="$(compose "$1" ps -q web)"
+    sudo docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$id" | grep -qxF "$proxy_net" ||
+      sudo docker network connect "$proxy_net" "$id"
+  fi
 }
 
 case "${1:-status}" in
