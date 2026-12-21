@@ -9,8 +9,8 @@ live on the same machine and own ports 80 and 443. Nothing here stops, restarts 
 The Playwright deployment ran end to end against the VM: 11 of 11 steps passed, including the browser checks through
 the SSH tunnel (sign-in, every admin page against the real API, upload, processing, a streamed answer with a cited
 source, security headers, no browser errors) and a final check that the other apps' containers were exactly as before.
-The GitHub Actions path (`deploy-vm.yml`, `retriv.sh`, images from GHCR) is written and passes `actionlint` but **has not run yet**: it needs the Azure
-sign-in below. Answers use the offline stand-in model until `ANTHROPIC_API_KEY` is given.
+The GitHub Actions path (`deploy-vm.yml`, `retriv.sh`, images from GHCR) is written but **has not completed a run yet**: it
+needs the deploy user, key and secrets below. Answers use the offline stand-in model until `ANTHROPIC_API_KEY` is given.
 
 ## What is on the VM
 
@@ -44,8 +44,8 @@ Nothing about your Azure subscription, machine or people is written into the rep
 | Playwright deploy | `DEPLOY_ADMIN_EMAIL` (default `admin@example.com`), `ANTHROPIC_API_KEY` (optional) | The first admin's address; a real model key (otherwise the stand-in is used) |
 | Playwright deploy, removing | `DEPLOY_ACTION=down`, `DEPLOY_CONFIRM=<folder name>`, `DEPLOY_SKIP_BACKUP=1` (optional) | Removing deletes the database, the files and the `.env`. It needs the folder name as confirmation and first keeps a last backup in `~/<folder>-final-backup` |
 | Playwright remote checks | `REMOTE_URL`, `REMOTE_ADMIN_EMAIL`, `REMOTE_ADMIN_PASSWORD` | The address to check and an admin to sign in with |
-| GitHub environment `production` (variables) | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `AZURE_VM_NAME` | The pipeline's Azure identity and target |
-| GitHub environment `production` (variables) | `VM_HOME`, `VM_USER`, `VM_FOLDER` | Where the folder is on the VM and who owns it (see "The home folder") |
+| GitHub environment `production` (secrets) | `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` | The VM's address, the deploy user, its private key and the VM's pinned host key |
+| GitHub environment `production` (secrets) | `VM_HOME`, `VM_USER`, `VM_FOLDER` | Where the folder is on the VM and who owns it (see "The home folder"). Secrets, not variables: the repository is public and variables print in the Actions logs |
 | `.env` on the VM | `COMPOSE_PROJECT_NAME`, `ALLOWED_HOSTS`, `SITE_ADDRESS`, `WEB_PORT`, ... | See `deploy/vm/.env.example` |
 
 The images are pushed to `ghcr.io/<repository owner>/retriv-api` and `retriv-web`; the owner is taken from the repository.
@@ -57,14 +57,15 @@ The images are pushed to `ghcr.io/<repository owner>/retriv-api` and `retriv-web
 | **GitHub Actions** (`.github/workflows/deploy-vm.yml`) | Runs by itself after CI passes on `main`; or Actions, **deploy-vm**, Run workflow (choose `deploy` or `rollback`) | Normal use. Builds the images in CI |
 | **Playwright** (`web/e2e-deploy`) | `cd web && npx playwright test -c playwright.deploy.config.ts` | First-time setup from a laptop (creates the folder, the `.env` with fresh secrets and the admin), and a full browser check. Builds the images on the VM from the copied source |
 
-Both run every step through `az ssh vm`, the same transport other pipelines on the machine can use.
+The Playwright set-up runs every step through `az ssh vm` as you. The pipeline uses plain SSH as its own deploy user,
+so it needs no Azure sign-in.
 
 ## What the pipeline does
 
 ```
 CI passes on main
   └─ build   build the API and web images once → scan (Trivy, fixable criticals fail) → push to GHCR → record digests
-  └─ deploy  Azure OIDC sign-in → az ssh vm → copy compose + retriv.sh and a release.env holding the two digests
+  └─ deploy  ssh with the deploy key → copy compose + retriv.sh and a release.env holding the two digests
              → docker login with this job's own short-lived token → retriv.sh deploy → docker logout → /api/health
 ```
 
@@ -86,58 +87,77 @@ safety net each deploy takes a backup first (see Backups and restore below).
 
 ## One-time setup
 
-Nobody signs in while the pipeline runs. You set up a trust link between GitHub and Azure once. Needs `az login` as
-someone who may create an app registration and assign a role on the VM (otherwise ask whoever administers the
-subscription to run step 2).
+The pipeline reaches the VM over plain SSH with a key of its own, the same way other projects on shared VMs deploy. It
+does not sign in to Azure, so it needs no app registration and no Azure role, and nobody has to grant one. All you need
+is your own `sudo` login on the VM (the *Virtual Machine Administrator Login* role you already use for `az ssh vm`) and
+admin rights on the GitHub repository.
 
-1. **First run from a laptop** with the Playwright command above. It creates `~/<username>/.env`, which holds
-   the secrets and stays on the VM.
-2. **Azure: an identity for the pipeline, trusted only for this repo's `production` environment, allowed on this one VM.**
-
-   ```bash
-   APP_ID=$(az ad app create --display-name retriv-github-deploy --query appId -o tsv)
-   az ad sp create --id "$APP_ID"
-
-   az ad app federated-credential create --id "$APP_ID" --parameters '{
-     "name": "retriv-vm",
-     "issuer": "https://token.actions.githubusercontent.com",
-     "subject": "repo:<owner>/<repo>:environment:production",
-     "audiences": ["api://AzureADTokenExchange"]}'
-
-   az role assignment create --assignee "$APP_ID" --role "Virtual Machine Administrator Login" \
-     --scope "$(az vm show -g <resource-group> -n <vm-name> --query id -o tsv)"
-   ```
-
-   No password or key is created. Each run gets a short-lived token that Azure accepts only for this repository and
-   environment. Keep the role scoped to the VM; do not use a wider one.
-3. **GitHub: the environment `production` and its variables** (the IDs are not secret, so they are variables):
+1. **First run from a laptop** with the Playwright command above. It creates `~/<folder>/.env`, which holds the secrets
+   and stays on the VM. Note the folder's owner and path: `az ssh vm -g <resource-group> -n <vm-name> -- 'id -un; id -u; echo $HOME'`.
+2. **On the VM: a deploy user with a key and narrow `sudo`.** Sign in with `az ssh vm -g <resource-group> -n <vm-name>`, then:
 
    ```bash
-   gh variable set AZURE_CLIENT_ID --env production --body "$APP_ID"
-   gh variable set AZURE_TENANT_ID --env production --body "$(az account show --query tenantId -o tsv)"
-   gh variable set AZURE_SUBSCRIPTION_ID --env production --body "$(az account show --query id -o tsv)"
-   gh variable set AZURE_RESOURCE_GROUP --env production --body <resource-group>
-   gh variable set AZURE_VM_NAME --env production --body <vm-name>
+   # The deploy user: no password, key sign-in only
+   sudo useradd --create-home --shell /bin/bash retriv-deploy
+   sudo passwd -l retriv-deploy
+
+   # It may run commands as the folder's owner (<owner-uid> is `id -u` from step 1), and log Docker in and out of GHCR.
+   # Everything else (docker compose, backups) runs as the owner, through retriv.sh.
+   printf '%s\n' \
+     'retriv-deploy ALL=(#<owner-uid>) NOPASSWD: ALL' \
+     'retriv-deploy ALL=(root) NOPASSWD: /usr/bin/docker login ghcr.io *, /usr/bin/docker logout ghcr.io' \
+     | sudo tee /etc/sudoers.d/retriv-deploy
+   sudo chmod 440 /etc/sudoers.d/retriv-deploy && sudo visudo -c
    ```
 
-Until steps 2 and 3 are done the workflow builds and scans the images, then fails at the Azure sign-in and changes
-nothing on the VM.
+   The owner itself needs password-less `sudo` for Docker, because `retriv.sh` runs `sudo docker compose`. An Entra
+   user with the *Virtual Machine Administrator Login* role already has it (`sudo -n true` succeeds).
+3. **The deploy key.** Generate it on your laptop. The private half goes only into GitHub; delete it locally afterwards.
 
-**The home folder.** The pipeline signs in to the VM as its own identity, so its `~` is not the home folder the
-Playwright set-up used (where `.env`, the releases and the backups already are). The workflow therefore uses the
-folder's absolute path and runs every command as the user who owns it. Set these three variables on the `production` environment:
+   ```bash
+   ssh-keygen -t ed25519 -N "" -C "github-actions-retriv-deploy" -f ./retriv_deploy_key
+   # copy the public half to the VM (restrict: no port forwarding, agent or X11)
+   az ssh vm -g <resource-group> -n <vm-name> -- "sudo install -d -m 700 -o retriv-deploy -g retriv-deploy ~retriv-deploy/.ssh && \
+     echo 'restrict $(cat ./retriv_deploy_key.pub)' | sudo tee ~retriv-deploy/.ssh/authorized_keys >/dev/null && \
+     sudo chown retriv-deploy:retriv-deploy ~retriv-deploy/.ssh/authorized_keys && sudo chmod 600 ~retriv-deploy/.ssh/authorized_keys"
 
-```bash
-gh variable set VM_HOME --env production --body /home/<username>    # absolute home of the user the Playwright set-up signed in as
-gh variable set VM_USER --env production --body <username>          # the same user: the pipeline runs `sudo -u <username> ...`
-gh variable set VM_FOLDER --env production --body <folder>          # the folder under it (default: retriv)
-```
+   # check it signs in and can act as the owner (prints the owner's name)
+   ssh -i ./retriv_deploy_key retriv-deploy@<vm-public-ip> 'sudo -n -u <owner> id -un'
+   ```
 
-The pipeline's identity needs `sudo` on the VM (the *Virtual Machine Administrator Login* role gives it). If the
-pipeline and the Playwright set-up use the same Linux user, leave `VM_HOME` and `VM_USER` empty and the folder is
-`$HOME/<folder>`. Values that are not a plain path or name stop the run before anything is sent. The first real run of this
-path has not happened yet, so watch it: if the folder is not where you expect, `retriv.sh status` on the VM says
-where it is looking.
+   The VM's network security group must allow port 22 from GitHub's runners (an `SSH` rule open to any source does).
+4. **GitHub: secrets on the `production` environment.** Everything here is a **secret**, not a variable: the
+   repository is public, variables print in plain text in the Actions logs, and the owner's name can be a work email. Compare the `ssh-keyscan` fingerprint with the one on the VM
+   (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) before saving it.
+
+   ```bash
+   gh secret set DEPLOY_HOST --env production --body <vm-public-ip>
+   gh secret set DEPLOY_USER --env production --body retriv-deploy
+   gh secret set DEPLOY_SSH_KEY --env production < ./retriv_deploy_key
+   ssh-keyscan -t ed25519 <vm-public-ip> | gh secret set DEPLOY_KNOWN_HOSTS --env production
+
+   gh secret set VM_HOME --env production --body /home/<owner-home>   # the owner's home from step 1
+   gh secret set VM_USER --env production --body <owner>              # the owner, for example alice@example.com
+   gh secret set VM_FOLDER --env production --body <folder>           # the folder under it (default: retriv)
+
+   rm ./retriv_deploy_key
+   ```
+
+   The `AZURE_*` and `VM_*` variables an earlier version of this workflow used are no longer read; delete them
+   (`gh variable delete <name> --env production`).
+
+Until steps 2 to 4 are done the workflow builds and scans the images, then stops at "Install the deploy key" and
+changes nothing on the VM.
+
+**The home folder.** The pipeline signs in as `retriv-deploy`, so its `~` is not the home folder the Playwright set-up
+used (where `.env`, the releases and the backups already are). The workflow therefore uses the folder's absolute path
+(`VM_HOME`/`VM_FOLDER`) and runs every command as the user who owns it (`sudo -u <VM_USER> ...`). If the deploy user and
+the owner are the same Linux user, leave `VM_HOME` and `VM_USER` empty and the folder is `$HOME/<folder>`. Values that
+are not a plain path or name stop the run before anything is sent. If the folder is not where you expect,
+`retriv.sh status` on the VM says where it is looking.
+
+**Rotating or revoking the key.** Generate a new pair, replace the line in `~retriv-deploy/.ssh/authorized_keys` and the
+`DEPLOY_SSH_KEY` secret. To cut the pipeline off at once, empty that file or `sudo usermod --expiredate 1 retriv-deploy`.
 
 ## How the containers are locked down
 
@@ -192,7 +212,7 @@ ls -l ~/<folder>/backups                          # retriv-<UTC time>.dump  and 
 
 | Secret or value | Where it lives | Why |
 | --- | --- | --- |
-| Azure client, tenant, subscription IDs, resource group, VM name | GitHub environment **variables** (`production`) | Not secret; useless without GitHub's one-time token |
+| VM address, deploy user, deploy key, VM host key | GitHub environment **secrets** (`production`) | The key signs in to the VM as `retriv-deploy`; its `sudo` reaches only the folder's owner and `docker login`/`logout` |
 | Registry pull token | GitHub's automatic `GITHUB_TOKEN`, valid for the run only | Nothing to store |
 | `SECRET_KEY`, `TOTP_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `RUNTIME_DB_PASSWORD`, `REDIS_PASSWORD` | `~/<username>/.env` on the VM (mode 600), generated once (`retriv.sh` adds the last two if they are missing) | Never pass through GitHub. The database owner's `POSTGRES_PASSWORD` reaches only the migrate and Postgres containers; the API and worker get `RUNTIME_DB_PASSWORD`, for a login that cannot touch the audit log's history |
 | `ANTHROPIC_API_KEY` (optional) | On the VM in `.env`, or as a GitHub environment **secret** if you want it rotated from GitHub | A real key: never in the repository or in chat |

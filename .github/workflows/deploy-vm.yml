@@ -3,8 +3,8 @@ name: deploy-vm
 # Containerises Retriv in CI and deploys the exact images to the shared Azure VM:
 #   1. build  - build the API and web images once, scan them, push them to the GitHub container registry (GHCR)
 #               and record their digests.
-#   2. deploy - sign in to Azure with OIDC (no stored cloud secret), reach the VM with `az ssh vm`, hand it the
-#               digests, and let retriv.sh pull them, start them, wait for health and go back on failure.
+#   2. deploy - reach the VM over plain SSH with a deploy key (no Azure sign-in, so the pipeline needs no Azure roles),
+#               hand it the digests, and let retriv.sh pull them, start them, wait for health and go back on failure.
 # It runs by itself after CI passes on main, or by hand (action: deploy or rollback). It only ever touches the
 # VM_FOLDER folder and the Retriv Compose project on the VM. Setup: docs/deployment.md.
 # zizmor: workflow_run is deliberate (deploy only after CI passed on main). The build job refuses any run that is not a
@@ -28,16 +28,15 @@ concurrency:
   group: deploy-vm
   cancel-in-progress: false
 
-# Where Retriv lives on the VM: <VM_HOME>/<VM_FOLDER>, owned by VM_USER. The pipeline signs in as its own identity, whose
-# home folder is NOT the one the first-time (Playwright) set-up used, so the folder is named by its absolute path and the
-# commands run as the user who owns it. Set these as GitHub environment variables on `production` (see docs/deployment.md):
-#   VM_HOME    absolute home of the folder's owner, for example /home/alice  (empty: the pipeline's own $HOME)
-#   VM_USER    that owner, for example alice (empty: run as the pipeline's own user)
+# Where Retriv lives on the VM: <VM_HOME>/<VM_FOLDER>, owned by VM_USER. The pipeline signs in as its own deploy user
+# (DEPLOY_USER), whose home folder is NOT the one the first-time (Playwright) set-up used, so the folder is named by its
+# absolute path and the commands run as the user who owns it. Set these as GitHub environment secrets on `production`
+# (secrets, not variables: the repository is public and variables print in the Actions logs; see docs/deployment.md),
+# next to the SSH secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY and DEPLOY_KNOWN_HOSTS. Environment secrets reach only
+# the jobs that name the environment, so the deploy and rollback jobs read them.
+#   VM_HOME    absolute home of the folder's owner, for example /home/alice  (empty: the deploy user's own $HOME)
+#   VM_USER    that owner, for example alice@example.com (empty: run as the deploy user)
 #   VM_FOLDER  folder name under VM_HOME (default retriv)
-env:
-  VM_HOME: ${{ vars.VM_HOME }}
-  VM_USER: ${{ vars.VM_USER }}
-  VM_FOLDER: ${{ vars.VM_FOLDER || 'retriv' }}
 
 jobs:
   build:
@@ -140,11 +139,11 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     permissions:
-      id-token: write # the OIDC token Azure exchanges for access
       contents: read
-    env:
-      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
-      VM: ${{ vars.AZURE_VM_NAME }}
+    env: &vm_folder
+      VM_HOME: ${{ secrets.VM_HOME }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_FOLDER: ${{ secrets.VM_FOLDER || 'retriv' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -154,12 +153,34 @@ jobs:
         env:
           BUILT_SHA: ${{ needs.build.outputs.sha }}
         run: '[ "$(git rev-parse HEAD)" = "$BUILT_SHA" ] || { echo "::error::checked out a different commit than the one built"; exit 1; }'
-      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - run: az extension add --name ssh --yes
+      - name: Install the deploy key and the pinned host key
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: &install_key |
+          [ -n "$DEPLOY_HOST" ] && [ -n "$DEPLOY_USER" ] && [ -n "$DEPLOY_SSH_KEY" ] && [ -n "$DEPLOY_KNOWN_HOSTS" ] \
+            || { echo "::error::set DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY and DEPLOY_KNOWN_HOSTS as secrets on the production environment"; exit 1; }
+          # Both go into an ssh config file, so refuse anything that is not a plain host or user name.
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::DEPLOY_HOST is not a plain host name or address"; exit 1; }
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9._-]*$ ]] || { echo "::error::DEPLOY_USER is not a user name"; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # Every later step reaches the VM as `ssh vm`: this key only, and only the host key pinned above.
+          cat > ~/.ssh/config <<EOF
+          Host vm
+            HostName $DEPLOY_HOST
+            User $DEPLOY_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 20
+          EOF
+          chmod 600 ~/.ssh/config
       - name: Hand the images to the VM and start them
         env:
           API_IMAGE: ${{ needs.build.outputs.api }}
@@ -170,11 +191,12 @@ jobs:
         run: |
           rel="releases/${RELEASE:0:12}"
           # VM_HOME, VM_USER and VM_FOLDER come from repository variables; refuse anything that is not a plain path or name.
+          # VM_USER may hold an @ (Entra users on the VM are named like alice@example.com).
           [[ "$VM_FOLDER" =~ ^[A-Za-z0-9._-]+$ && "$VM_FOLDER" != .* ]] || { echo "::error::VM_FOLDER is not a plain folder name"; exit 1; }
           [[ -z "$VM_HOME" || "$VM_HOME" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "::error::VM_HOME must be an absolute path"; exit 1; }
-          [[ -z "$VM_USER" || "$VM_USER" =~ ^[a-z_][a-z0-9._-]*$ ]] || { echo "::error::VM_USER is not a user name"; exit 1; }
+          [[ -z "$VM_USER" || "$VM_USER" =~ ^[a-z_][a-z0-9._@-]*$ ]] || { echo "::error::VM_USER is not a user name"; exit 1; }
           [ -z "$VM_USER" ] || [ -n "$VM_HOME" ] || { echo "::error::set VM_HOME together with VM_USER"; exit 1; }
-          base="${VM_HOME:-\$HOME}/$VM_FOLDER" # an empty VM_HOME is expanded on the VM, as the pipeline's own user
+          base="${VM_HOME:-\$HOME}/$VM_FOLDER" # an empty VM_HOME is expanded on the VM, as the deploy user
           as_owner=""
           [ -z "$VM_USER" ] || as_owner="sudo -u $VM_USER "
           # Only the Compose file and the scripts travel; the code is already inside the images.
@@ -183,7 +205,7 @@ jobs:
             echo "API_IMAGE=$API_IMAGE"
             echo "WEB_IMAGE=$WEB_IMAGE"
           } > /tmp/release.env
-          ssh_vm() { az ssh vm -g "$RG" -n "$VM" -- "$@"; }
+          ssh_vm() { ssh vm "$@"; }
           ssh_vm "${as_owner}mkdir -p $base/$rel" < /dev/null
           ssh_vm "${as_owner}tar -xzf - -C $base/$rel" < /tmp/release.tgz
           ssh_vm "${as_owner}sh -c 'cp $base/$rel/deploy/vm/retriv.sh $base/retriv.sh && chmod +x $base/retriv.sh'" < /dev/null
@@ -192,36 +214,40 @@ jobs:
           # forgotten again straight after.
           printf '%s' "$REGISTRY_TOKEN" | ssh_vm "sudo docker login ghcr.io -u $REGISTRY_USER --password-stdin >/dev/null"
           status=0
-          ssh_vm "${as_owner}$base/retriv.sh deploy $base/$rel" || status=$?
+          ssh_vm "${as_owner}$base/retriv.sh deploy $base/$rel" < /dev/null || status=$?
           ssh_vm "sudo docker logout ghcr.io >/dev/null" < /dev/null || true
           exit $status
       - name: Check it answers
-        run: az ssh vm -g "$RG" -n "$VM" -- "curl -fsS http://127.0.0.1:8081/api/health/ready"
+        run: ssh vm "curl -fsS http://127.0.0.1:8081/api/health/ready" < /dev/null
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts ~/.ssh/config
 
   rollback:
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     permissions:
-      id-token: write
       contents: read
-    env:
-      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
-      VM: ${{ vars.AZURE_VM_NAME }}
+    env: *vm_folder
     steps:
-      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - run: az extension add --name ssh --yes
+      - name: Install the deploy key and the pinned host key
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: *install_key
       - name: Start the previous release (its images are still on the VM)
         run: |
           [[ "$VM_FOLDER" =~ ^[A-Za-z0-9._-]+$ && "$VM_FOLDER" != .* ]] || { echo "::error::VM_FOLDER is not a plain folder name"; exit 1; }
           [[ -z "$VM_HOME" || "$VM_HOME" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "::error::VM_HOME must be an absolute path"; exit 1; }
-          [[ -z "$VM_USER" || "$VM_USER" =~ ^[a-z_][a-z0-9._-]*$ ]] || { echo "::error::VM_USER is not a user name"; exit 1; }
+          [[ -z "$VM_USER" || "$VM_USER" =~ ^[a-z_][a-z0-9._@-]*$ ]] || { echo "::error::VM_USER is not a user name"; exit 1; }
           [ -z "$VM_USER" ] || [ -n "$VM_HOME" ] || { echo "::error::set VM_HOME together with VM_USER"; exit 1; }
           base="${VM_HOME:-\$HOME}/$VM_FOLDER"
           as_owner=""
           [ -z "$VM_USER" ] || as_owner="sudo -u $VM_USER "
-          az ssh vm -g "$RG" -n "$VM" -- "${as_owner}$base/retriv.sh rollback"
+          ssh vm "${as_owner}$base/retriv.sh rollback" < /dev/null
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts ~/.ssh/config
