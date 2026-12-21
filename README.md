@@ -156,13 +156,12 @@ flowchart LR
 flowchart LR
     push["Push to main"] --> ci["CI<br/>lint, tests, evals gate,<br/>browser tests, secret + image scans"]
     ci --> build["Build API and web images<br/>Trivy scan, push to GHCR"]
-    build --> login["Azure OIDC sign-in<br/>(no stored secret)"]
-    login --> ssh["az ssh vm"]
+    build --> ssh["ssh with the deploy key<br/>(no Azure sign-in)"]
     ssh --> deploy["retriv.sh deploy<br/>backup, pull images by digest,<br/>start, health check"]
     deploy -- "health check fails" --> back["Previous release<br/>starts again"]
 ```
 
-The deploy needs a one-time trust link between GitHub and Azure; see [docs/deployment.md](docs/deployment.md).
+The deploy needs a one-time deploy user and key on the VM, stored as GitHub secrets; see [docs/deployment.md](docs/deployment.md).
 
 ## Run
 
