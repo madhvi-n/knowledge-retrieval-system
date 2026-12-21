@@ -1,31 +1,28 @@
 name: deploy-vm
 
-# Containerises Retriv in CI and deploys the exact images to the shared Azure VM:
-#   1. build  - build the API and web images once, scan them, push them to the GitHub container registry (GHCR)
-#               and record their digests.
-#   2. deploy - reach the VM over plain SSH with a deploy key (no Azure sign-in, so the pipeline needs no Azure roles),
-#               hand it the digests, and let retriv.sh pull them, start them, wait for health and go back on failure.
-# It runs by itself after CI passes on main, or by hand (action: deploy or rollback). It only ever touches the
-# VM_FOLDER folder and the Retriv Compose project on the VM. Setup: docs/deployment.md.
-# zizmor: workflow_run is deliberate (deploy only after CI passed on main). The build job refuses any run that is not a
-# push to this repository's main, and any commit that is not on origin/main (see "Refuse a commit that is not on main").
+# Deploys a release to the shared Azure VM when a version tag is pushed (docs/releases.md):
+#   git tag -a v1.0.0 -m v1.0.0 && git push origin v1.0.0
+# Nothing deploys until that happens. The `production` environment requires a reviewer, so a person approves each deploy.
+#   1. verify  - the tag is vX.Y.Z, on main, matches the versions in the repository, and CI passed on that commit.
+#   2. build   - build the API and web images once, scan them, push them to the GitHub container registry (GHCR) as
+#                <version>, <major>.<minor> and sha-<commit>, and record their digests.
+#   3. deploy  - after approval, reach the VM over plain SSH with a deploy key, hand it the digests, and let retriv.sh
+#                pull them, start them, wait for health and go back on failure.
+#   4. publish - only a version that deployed gets a GitHub Release (with the image digests); rollback-vm.yml offers
+#                only those.
+# To re-run a failed deploy of a tag: Actions > deploy-vm > Run workflow, and choose the tag (not a branch) as the ref.
+# It only ever touches the VM_FOLDER folder and the Retriv Compose project on the VM. Setup: docs/deployment.md.
 on:
-  workflow_run: # zizmor: ignore[dangerous-triggers]
-    workflows: [ci]
-    branches: [main]
-    types: [completed]
-  workflow_dispatch:
-    inputs:
-      action:
-        type: choice
-        options: [deploy, rollback]
-        default: deploy
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch: # from a tag ref, to re-run a failed deploy of that tag
 
 permissions:
   contents: read
 
+# One production change at a time, shared with rollback-vm.yml. A running deploy is never cancelled.
 concurrency:
-  group: deploy-vm
+  group: production-deploy
   cancel-in-progress: false
 
 # Where Retriv lives on the VM: <VM_HOME>/<VM_FOLDER>, owned by VM_USER. The pipeline signs in as its own deploy user
@@ -33,49 +30,91 @@ concurrency:
 # absolute path and the commands run as the user who owns it. Set these as GitHub environment secrets on `production`
 # (secrets, not variables: the repository is public and variables print in the Actions logs; see docs/deployment.md),
 # next to the SSH secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY and DEPLOY_KNOWN_HOSTS. Environment secrets reach only
-# the jobs that name the environment, so the deploy and rollback jobs read them.
+# the jobs that name the environment, so the deploy job reads them.
 #   VM_HOME    absolute home of the folder's owner, for example /home/alice  (empty: the deploy user's own $HOME)
 #   VM_USER    that owner, for example alice@example.com (empty: run as the deploy user)
 #   VM_FOLDER  folder name under VM_HOME (default retriv)
 
 jobs:
-  build:
-    # Only commits pushed to THIS repository's main are deployed. A pull request from a fork can have a branch named
-    # `main` too, so the branch name alone is not enough: the run must come from a push, in this repo, on main.
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.action == 'deploy' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+  verify:
+    name: Only deploy a tested release from main
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # look up the CI runs of the tagged commit
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REF_TYPE: ${{ github.ref_type }}
+      TAG: ${{ github.ref_name }}
+      SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Must be a version tag
+        run: |
+          [ "$REF_TYPE" = tag ] || { echo "::error::run this workflow from a tag (vX.Y.Z), not a branch"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TAG' is not a version tag"; exit 1; }
+      - name: The tagged commit must be on main
+        run: git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$TAG is not on main; not deploying it"; exit 1; }
+      - name: The versions in the repository must match the tag
+        id: version
+        run: |
+          version="${TAG#v}"
+          py="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -n 1)"
+          web="$(sed -n 's/^  "version": "\(.*\)",/\1/p' web/package.json | head -n 1)"
+          lock="$(sed -n '3s/^  "version": "\(.*\)",/\1/p' web/package-lock.json)"
+          [ "$py" = "$version" ] || { echo "::error::pyproject.toml says $py, the tag says $version"; exit 1; }
+          [ "$web" = "$version" ] || { echo "::error::web/package.json says $web, the tag says $version"; exit 1; }
+          [ "$lock" = "$version" ] || { echo "::error::web/package-lock.json says $lock, the tag says $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: CI must have passed on that exact commit
+        # A tag pushed straight after a merge can arrive while CI on main still runs, so wait for it (up to 25 minutes).
+        run: |
+          for _ in $(seq 1 50); do
+            ok=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" --status success --json databaseId --jq length)
+            [ "$ok" -ge 1 ] && { echo "CI passed on $SHA"; exit 0; }
+            running=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" --json status --jq '[.[] | select(.status != "completed")] | length')
+            [ "$running" -ge 1 ] || { echo "::error::no successful ci run for $SHA (and none running)"; exit 1; }
+            echo "CI is still running on $SHA; waiting"
+            sleep 30
+          done
+          echo "::error::CI did not finish on $SHA in time; re-run this workflow once it has"
+          exit 1
+
+  build:
+    name: Build, scan and push the images
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     outputs:
       api: ${{ steps.digests.outputs.api }}
       web: ${{ steps.digests.outputs.web }}
-      sha: ${{ steps.digests.outputs.sha }}
     env:
-      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      SHA: ${{ github.sha }}
+      VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: ${{ env.SHA }}
-          fetch-depth: 0
-      - name: Refuse a commit that is not on main
-        run: |
-          git fetch --no-tags origin main
-          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main; not deploying it"; exit 1; }
       - name: Name the images (the registry wants lower case)
         id: names
         run: |
           owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-          {
-            echo "api=ghcr.io/${owner}/retriv-api"
-            echo "web=ghcr.io/${owner}/retriv-web"
-          } >> "$GITHUB_OUTPUT"
+          minor="${VERSION%.*}"
+          for image in api web; do
+            name="ghcr.io/${owner}/retriv-${image}"
+            echo "${image}=${name}"
+            # <version>, <major>.<minor> and the commit. Deploys use the digest, never a tag.
+            printf '%s_tags<<EOF\n%s:%s\n%s:%s\n%s:sha-%s\nEOF\n' "$image" "$name" "$VERSION" "$name" "$minor" "$name" "$SHA"
+          done >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -88,7 +127,8 @@ jobs:
         with:
           context: .
           push: true
-          tags: ${{ steps.names.outputs.api }}:${{ env.SHA }}
+          build-args: APP_VERSION=${{ env.VERSION }}
+          tags: ${{ steps.names.outputs.api_tags }}
           cache-from: type=gha,scope=api
           cache-to: type=gha,scope=api,mode=max
       - name: Build and push the web image
@@ -97,7 +137,7 @@ jobs:
         with:
           context: web
           push: true
-          tags: ${{ steps.names.outputs.web }}:${{ env.SHA }}
+          tags: ${{ steps.names.outputs.web_tags }}
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
       - name: Scan the API image (fixable critical issues fail the deploy)
@@ -131,17 +171,19 @@ jobs:
           {
             echo "api=${API_NAME}@${API_DIGEST}"
             echo "web=${WEB_NAME}@${WEB_DIGEST}"
-            echo "sha=${SHA}"
           } >> "$GITHUB_OUTPUT"
 
   deploy:
+    name: Deploy to production
     needs: build
     runs-on: ubuntu-latest
-    environment: production
+    timeout-minutes: 20
+    environment: production # requires a reviewer; deploys only from main and vX.Y.Z tags
     permissions:
       contents: read
       packages: read # the VM pulls the private images with this job's token
-    env: &vm_folder
+    env:
+      TAG: ${{ github.ref_name }}
       VM_HOME: ${{ secrets.VM_HOME }}
       VM_USER: ${{ secrets.VM_USER }}
       VM_FOLDER: ${{ secrets.VM_FOLDER || 'retriv' }}
@@ -149,18 +191,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: ${{ needs.build.outputs.sha }}
-      - name: Check that this is exactly the commit that was built
-        env:
-          BUILT_SHA: ${{ needs.build.outputs.sha }}
-        run: '[ "$(git rev-parse HEAD)" = "$BUILT_SHA" ] || { echo "::error::checked out a different commit than the one built"; exit 1; }'
       - name: Install the deploy key and the pinned host key
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        run: &install_key |
+        run: |
           [ -n "$DEPLOY_HOST" ] && [ -n "$DEPLOY_USER" ] && [ -n "$DEPLOY_SSH_KEY" ] && [ -n "$DEPLOY_KNOWN_HOSTS" ] \
             || { echo "::error::set DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY and DEPLOY_KNOWN_HOSTS as secrets on the production environment"; exit 1; }
           # Both go into an ssh config file, so refuse anything that is not a plain host or user name.
@@ -186,12 +223,11 @@ jobs:
         env:
           API_IMAGE: ${{ needs.build.outputs.api }}
           WEB_IMAGE: ${{ needs.build.outputs.web }}
-          RELEASE: ${{ needs.build.outputs.sha }}
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REGISTRY_USER: ${{ github.actor }}
         run: |
-          rel="releases/${RELEASE:0:12}"
-          # VM_HOME, VM_USER and VM_FOLDER come from repository variables; refuse anything that is not a plain path or name.
+          rel="releases/$TAG" # the tag was checked by the verify job: vX.Y.Z
+          # VM_HOME, VM_USER and VM_FOLDER come from environment secrets; refuse anything that is not a plain path or name.
           # VM_USER may hold an @ (Entra users on the VM are named like alice@example.com).
           [[ "$VM_FOLDER" =~ ^[A-Za-z0-9._-]+$ && "$VM_FOLDER" != .* ]] || { echo "::error::VM_FOLDER is not a plain folder name"; exit 1; }
           [[ -z "$VM_HOME" || "$VM_HOME" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "::error::VM_HOME must be an absolute path"; exit 1; }
@@ -224,31 +260,36 @@ jobs:
         if: always()
         run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts ~/.ssh/config
 
-  rollback:
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback' && github.ref == 'refs/heads/main'
+  publish:
+    name: Publish the release
+    needs: [verify, build, deploy]
     runs-on: ubuntu-latest
-    environment: production
+    timeout-minutes: 5
     permissions:
-      contents: read
-    env: *vm_folder
+      contents: write # create the GitHub Release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      API_IMAGE: ${{ needs.build.outputs.api }}
+      WEB_IMAGE: ${{ needs.build.outputs.web }}
     steps:
-      - name: Install the deploy key and the pinned host key
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        run: *install_key
-      - name: Start the previous release (its images are still on the VM)
+      - name: Create the release (only versions that deployed successfully get one)
         run: |
-          [[ "$VM_FOLDER" =~ ^[A-Za-z0-9._-]+$ && "$VM_FOLDER" != .* ]] || { echo "::error::VM_FOLDER is not a plain folder name"; exit 1; }
-          [[ -z "$VM_HOME" || "$VM_HOME" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "::error::VM_HOME must be an absolute path"; exit 1; }
-          [[ -z "$VM_USER" || "$VM_USER" =~ ^[a-z_][a-z0-9._@-]*$ ]] || { echo "::error::VM_USER is not a user name"; exit 1; }
-          [ -z "$VM_USER" ] || [ -n "$VM_HOME" ] || { echo "::error::set VM_HOME together with VM_USER"; exit 1; }
-          base="${VM_HOME:-\$HOME}/$VM_FOLDER"
-          as_owner=""
-          [ -z "$VM_USER" ] || as_owner="sudo -u $VM_USER "
-          ssh vm "${as_owner}$base/retriv.sh rollback" < /dev/null
-      - name: Remove the deploy key
-        if: always()
-        run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts ~/.ssh/config
+          cat > notes.md <<EOF
+          Deployed to production by [this run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}).
+
+          ## Images
+          \`\`\`
+          ${API_IMAGE}
+          ${WEB_IMAGE}
+          \`\`\`
+          Also tagged \`${VERSION}\`, \`${VERSION%.*}\` and \`sha-${GITHUB_SHA}\`. Deploy the digest, not a tag.
+
+          EOF
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Retriv $VERSION" \
+              --notes-file notes.md --generate-notes
+          fi

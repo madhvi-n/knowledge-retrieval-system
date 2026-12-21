@@ -20,9 +20,10 @@ The live deployment is the `production` environment on the VM, described in [dep
 
 ## Roll back
 
-Actions, **deploy-vm**, Run workflow, choose `rollback`; or on the VM `retriv.sh rollback`. It starts the previous
-release's images again (they are still on the machine), so nothing is pulled or rebuilt. If there is no earlier
-release it stops and changes nothing.
+Actions, **rollback-vm**, Run workflow (on `main`), give a reason and leave the version empty; or on the VM
+`retriv.sh rollback`. It starts the previous release's images again (they are still on the machine), so nothing is
+pulled or rebuilt. If there is no earlier release it stops and changes nothing. To go back further, give a published
+version (`vX.Y.Z`) whose folder is still on the VM; the last five are kept.
 
 Rolling back does not undo data: documents uploaded and answers given during the bad release stay. Restoring data
 is a separate step (below and `retriv.sh restore`).
