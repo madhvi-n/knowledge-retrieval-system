@@ -14,6 +14,9 @@ import { useAsk } from "./useAsk";
 import { track } from "../../analytics";
 
 const wide = () => typeof matchMedia === "function" && matchMedia("(min-width: 1024px)").matches;
+// Wide enough for the conversation list, the answer and the sources side by side (menu 240 + list 260 + sources 380
+// leaves the answer 400 pixels at 1280). Narrower, but still wide, opening one side column closes the other.
+const roomy = () => typeof matchMedia === "function" && matchMedia("(min-width: 1280px)").matches;
 
 export function Ask() {
   useTitle("Ask");
@@ -25,7 +28,7 @@ export function Ask() {
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [scope, setScope] = useState<string[]>([]);
   const [listOpen, setListOpen] = useState(wide);
-  const [panelOpen, setPanelOpen] = useState(wide); // a side column on wide screens, a bottom sheet on small ones
+  const [panelOpen, setPanelOpen] = useState(roomy); // a side column on wide screens, a bottom sheet on small ones
   const [selected, setSelected] = useState<{ key: string; n: number } | null>(null);
   const [announcement, setAnnouncement] = useState("");
 
@@ -75,9 +78,18 @@ export function Ask() {
     pinned.current = true;
     void ask.send(question, { collectionIds: scope });
   };
+  const showSources = () => {
+    if (wide() && !roomy()) setListOpen(false);
+    setPanelOpen(true);
+  };
+  const toggleSources = () => (panelOpen ? setPanelOpen(false) : showSources());
+  const toggleList = () => {
+    if (!listOpen && wide() && !roomy()) setPanelOpen(false);
+    setListOpen(!listOpen);
+  };
   const select = (key: string, n: number) => {
     setSelected({ key, n });
-    setPanelOpen(true);
+    showSources();
   };
   const newChat = () => {
     setSelected(null);
@@ -102,11 +114,11 @@ export function Ask() {
       />
       <div className="convcol">
         <div className="convhead">
-          <button className="btn ghost icon" aria-label={listOpen ? "Hide conversations" : "Show conversations"} aria-expanded={listOpen} onClick={() => setListOpen((o) => !o)}>
+          <button className="btn ghost icon" aria-label={listOpen ? "Hide conversations" : "Show conversations"} aria-expanded={listOpen} onClick={toggleList}>
             <IconLayoutSidebar size={18} stroke={1.5} />
           </button>
           <h1>{title}</h1>
-          <button className="btn" aria-label={panelOpen ? "Hide sources" : "Show sources"} aria-expanded={panelOpen} onClick={() => setPanelOpen((o) => !o)}>
+          <button className="btn" aria-label={panelOpen ? "Hide sources" : "Show sources"} aria-expanded={panelOpen} onClick={toggleSources}>
             <IconLayoutSidebarRight size={16} stroke={1.5} /> Sources
           </button>
           <button className="btn" onClick={newChat}><IconPlus size={16} stroke={1.5} /> New chat</button>
@@ -148,7 +160,7 @@ export function Ask() {
                 onRetry={() => void ask.regenerate({ collectionIds: scope })}
                 onDismiss={ask.dismissError}
                 onRegenerate={() => void ask.regenerate({ collectionIds: scope })}
-                onShowSources={() => { setSelected(null); setPanelOpen(true); }}
+                onShowSources={() => { setSelected(null); showSources(); }}
               />
             ))}
           </div>

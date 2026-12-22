@@ -170,6 +170,44 @@ test.describe("citations and sources", () => {
     await expect(page.getByRole("button", { name: "Hide sources" })).toBeVisible();
   });
 
+  test("with the conversation list hidden, the sources column stays beside the answer", async ({ page }) => {
+    test.skip(small(page), "on a phone the list is a drawer and the sources a sheet");
+    await mockApi(page);
+    await page.goto("/ask");
+    await ask(page);
+    await page.getByRole("button", { name: "Hide conversations" }).click();
+    const head = page.locator(".convhead");
+    const newChat = head.getByRole("button", { name: "New chat" });
+    const panel = page.locator("aside.sources");
+    for (const name of ["Hide sources", "Show sources"]) {
+      await head.getByRole("button", { name }).click();
+      await newChat.click({ trial: true }); // nothing covers the header (the hidden list used to shift the columns)
+      const button = (await newChat.boundingBox())!;
+      const sources = (await panel.boundingBox())!;
+      expect(button.x + button.width).toBeLessThanOrEqual(sources.x);
+    }
+  });
+
+  test("between 1024 and 1280 pixels one side column at a time sits beside the answer", async ({ page }) => {
+    test.skip(small(page), "on a phone the list is a drawer and the sources a sheet");
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await mockApi(page);
+    await page.goto("/ask");
+    const list = page.getByRole("button", { name: /(Hide|Show) conversations/ });
+    const sources = page.getByRole("button", { name: /(Hide|Show) sources/ });
+    await expect(list).toHaveAttribute("aria-expanded", "true");
+    await expect(sources).toHaveAttribute("aria-expanded", "false");
+    await ask(page);
+    await page.getByRole("button", { name: "Source 1" }).click(); // a citation opens the sources and closes the list
+    await expect(sources).toHaveAttribute("aria-expanded", "true");
+    await expect(list).toHaveAttribute("aria-expanded", "false");
+    await list.click();
+    await expect(list).toHaveAttribute("aria-expanded", "true");
+    await expect(sources).toHaveAttribute("aria-expanded", "false");
+    const width = (await page.locator(".convhead").getByRole("button", { name: "New chat" }).boundingBox())!.width;
+    expect(width).toBeGreaterThan(100); // the header buttons keep their size instead of wrapping
+  });
+
   test("the order toggle shows the passages before reranking", async ({ page }) => {
     await mockApi(page);
     await page.goto("/ask");
