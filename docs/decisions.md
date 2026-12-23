@@ -218,4 +218,7 @@ Closing the findings in `docs/security/`. What was chosen, and what was left alo
   a maintainer decides.
 - **Azure Container Apps is not the deployment.** The VM is, and it counts as the Azure deployment. The templates stay as
   a reference; the audit's Azure findings (D12) are marked not applicable rather than fixed.
-
+- **pip-audit ignores GHSA-rr9w-vmjp-9cg9 (Pillow, CVE-2026-137940) until a fix ships.** It affects ImageMath integer
+  divide and modulo only, Pillow 13.0.0 is the newest release, and it reaches us only as a dependency of faiss-cpu,
+  huggingface-hub and onnxruntime; no Retriv code imports PIL. Remove the `--ignore-vuln` in `ci.yml` and
+  `security-weekly.yml` when Dependabot offers a fixed Pillow.
