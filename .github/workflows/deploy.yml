@@ -8,7 +8,8 @@ name: deploy
 #                <version>, <major>.<minor> and sha-<commit>, and record their digests.
 #   3. deploy  - after approval, reach the VM over plain SSH with a deploy key, hand it the digests, and let retriv.sh
 #                pull them, start them, wait for health and go back on failure.
-#   4. publish - only a version that deployed gets a GitHub Release (with the image digests); rollback.yml offers
+#   4. publish - only a version that deployed gets a GitHub Release (with the image digests, the deploy bundle and its
+#                checksum, and an SBOM for each image; the images and the bundle carry signed build provenance); rollback.yml offers
 #                only those.
 # To re-run a failed deploy of a tag: Actions > deploy > Run workflow, and choose the tag (not a branch) as the ref.
 # It only ever touches the VM_FOLDER folder and the Retriv Compose project on the VM. Setup: docs/deployment.md.
@@ -94,7 +95,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      packages: write
+      packages: write # push the images and their provenance
+      id-token: write # sign the build provenance
+      attestations: write
     outputs:
       api: ${{ steps.digests.outputs.api }}
       web: ${{ steps.digests.outputs.web }}
@@ -173,6 +176,56 @@ jobs:
             echo "api=${API_NAME}@${API_DIGEST}"
             echo "web=${WEB_NAME}@${WEB_DIGEST}"
           } >> "$GITHUB_OUTPUT"
+      - name: Build the deploy bundle (exactly what the deploy job copies to the VM) and its checksum
+        run: |
+          # Only the Compose file and the scripts travel; the code is already inside the images. Fixed order, owner and
+          # time, so the same commit always gives the same bytes.
+          bundle="retriv-v${VERSION}-deploy.tgz"
+          mkdir -p dist
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -cf - \
+            deploy/vm/docker-compose.yml deploy/vm/Caddyfile deploy/vm/retriv.sh \
+            deploy/vm/retriv-secrets.sh deploy/vm/otel-collector.yaml | gzip -n > "dist/$bundle"
+          (cd dist && sha256sum "$bundle" > "$bundle.sha256")
+      - name: SBOM of the API image (CycloneDX)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.names.outputs.api }}@${{ steps.api.outputs.digest }}
+          format: cyclonedx
+          output: dist/retriv-api-v${{ env.VERSION }}.sbom.cdx.json
+      - name: SBOM of the web image (CycloneDX)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.names.outputs.web }}@${{ steps.web.outputs.digest }}
+          format: cyclonedx
+          output: dist/retriv-web-v${{ env.VERSION }}.sbom.cdx.json
+      - name: Build provenance for the API image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.api }}
+          subject-digest: ${{ steps.api.outputs.digest }}
+          push-to-registry: true
+      - name: Build provenance for the web image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.web }}
+          subject-digest: ${{ steps.web.outputs.digest }}
+          push-to-registry: true
+      - name: Build provenance for the deploy bundle
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/retriv-v${{ env.VERSION }}-deploy.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          retention-days: 30
+          if-no-files-found: error
 
   deploy:
     name: Deploy to production
@@ -192,6 +245,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Check the deploy bundle against its recorded checksum
+        working-directory: release
+        run: sha256sum --check "retriv-${TAG}-deploy.tgz.sha256"
       - name: Install the deploy key and the pinned host key
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
@@ -237,16 +297,15 @@ jobs:
           base="${VM_HOME:-\$HOME}/$VM_FOLDER" # an empty VM_HOME is expanded on the VM, as the deploy user
           as_owner=""
           [ -z "$VM_USER" ] || as_owner="sudo -u $VM_USER "
-          # Only the Compose file and the scripts travel; the code is already inside the images.
-          tar -czf /tmp/release.tgz deploy/vm/docker-compose.yml deploy/vm/Caddyfile deploy/vm/retriv.sh \
-            deploy/vm/retriv-secrets.sh deploy/vm/otel-collector.yaml
+          # The bundle the build job made and checksummed (the Compose file and the scripts), the same file the release offers.
+          bundle="release/retriv-${TAG}-deploy.tgz"
           {
             echo "API_IMAGE=$API_IMAGE"
             echo "WEB_IMAGE=$WEB_IMAGE"
           } > /tmp/release.env
           ssh_vm() { ssh vm "$@"; }
           ssh_vm "${as_owner}mkdir -p $base/$rel" < /dev/null
-          ssh_vm "${as_owner}tar -xzf - -C $base/$rel" < /tmp/release.tgz
+          ssh_vm "${as_owner}tar -xzf - -C $base/$rel" < "$bundle"
           ssh_vm "${as_owner}sh -c 'cp $base/$rel/deploy/vm/retriv.sh $base/retriv.sh && chmod +x $base/retriv.sh'" < /dev/null
           ssh_vm "${as_owner}tee $base/$rel/release.env > /dev/null" < /tmp/release.env
           # The registry is private. This job's own token (valid only while the job runs) lets the VM pull, and is
@@ -285,6 +344,10 @@ jobs:
       API_IMAGE: ${{ needs.build.outputs.api }}
       WEB_IMAGE: ${{ needs.build.outputs.web }}
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
       - name: Create the release (only versions that deployed successfully get one)
         run: |
           cat > notes.md <<EOF
@@ -297,12 +360,25 @@ jobs:
           \`\`\`
           Also tagged \`${VERSION}\`, \`${VERSION%.*}\` and \`sha-${GITHUB_SHA}\`. Deploy the digest, not a tag.
 
+          ## Assets
+          - \`retriv-${TAG}-deploy.tgz\` and its \`.sha256\`: the Compose file and scripts this deploy copied to the VM.
+          - \`retriv-api-${TAG}.sbom.cdx.json\`, \`retriv-web-${TAG}.sbom.cdx.json\`: CycloneDX SBOMs of the two images.
+
+          Check them:
+          \`\`\`
+          sha256sum --check retriv-${TAG}-deploy.tgz.sha256
+          gh attestation verify retriv-${TAG}-deploy.tgz --repo ${GITHUB_REPOSITORY}
+          gh attestation verify oci://${API_IMAGE} --repo ${GITHUB_REPOSITORY}
+          gh attestation verify oci://${WEB_IMAGE} --repo ${GITHUB_REPOSITORY}
+          \`\`\`
+
           EOF
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # It may be a "not deployed yet" pre-release from release.yml: make it the full, latest release.
             gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body >> notes.md
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md --prerelease=false --latest
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release/*
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Retriv $VERSION" \
-              --notes-file notes.md --generate-notes
+              --notes-file notes.md --generate-notes release/*
           fi
