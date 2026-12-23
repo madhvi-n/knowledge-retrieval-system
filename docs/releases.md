@@ -63,6 +63,8 @@ A version is never re-used for different code: once a tag has been deployed, a f
 | Web image | `ghcr.io/<owner>/retriv-web:<version>`, `:<major>.<minor>` and `:sha-<commit>` |
 | On the VM | `~/<folder>/releases/<vX.Y.Z>/` (the Compose file, `retriv.sh` and the two image digests); the last five are kept |
 | Release page | Generated notes (merged pull requests since the last tag), the run that deployed it and the image digests |
+| Release assets | `retriv-vX.Y.Z-deploy.tgz` and `.sha256` (the Compose file and scripts the deploy copied to the VM, byte-for-byte reproducible from the commit), and `retriv-api-vX.Y.Z.sbom.cdx.json` / `retriv-web-vX.Y.Z.sbom.cdx.json` (CycloneDX SBOMs of the two images) |
+| Build provenance | Signed by GitHub for both image digests (stored next to them in the registry) and for the deploy bundle. Check with `gh attestation verify oci://<image>@<digest> --repo <owner>/<repo>` or `gh attestation verify retriv-vX.Y.Z-deploy.tgz --repo <owner>/<repo>` |
 
 The VM always runs the digest, never a tag. To go back to an earlier version, see Rollback in
 [deployment.md](deployment.md). What is built and what is still open is in [milestones.md](milestones.md).
