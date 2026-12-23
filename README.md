@@ -6,7 +6,7 @@ A production-oriented knowledge base that combines BM25 keyword search, vector r
 
 Choices made along the way are in `docs/decisions.md`; what broke and how it was fixed is in `STATUSLOG.md`; where each milestone stands is in [docs/milestones.md](docs/milestones.md).
 
-[![CI](https://github.com/madhvi-n/knowledge-retrieval-system/actions/workflows/ci.yml/badge.svg)](https://github.com/madhvi-n/knowledge-retrieval-system/actions/workflows/ci.yml) ![Python](https://img.shields.io/badge/python-3.12-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688) ![React](https://img.shields.io/badge/React-19%20%2B%20Vite-61dafb) ![Postgres](https://img.shields.io/badge/Postgres-16-336791) ![Models](https://img.shields.io/badge/LLM-Claude%20%7C%20Gemini%20%7C%20Azure%20OpenAI-7c3aed)
+[![CI](https://github.com/madhvi-n/knowledge-retrieval-system/actions/workflows/ci.yml/badge.svg)](https://github.com/madhvi-n/knowledge-retrieval-system/actions/workflows/ci.yml) [![CodeQL](https://github.com/madhvi-n/knowledge-retrieval-system/actions/workflows/github-code-scanning/codeql/badge.svg?branch=main)](https://github.com/madhvi-n/knowledge-retrieval-system/actions/workflows/github-code-scanning/codeql) ![Python](https://img.shields.io/badge/python-3.12-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688) ![React](https://img.shields.io/badge/React-19%20%2B%20Vite-61dafb) ![Postgres](https://img.shields.io/badge/Postgres-16-336791) ![Models](https://img.shields.io/badge/LLM-Claude%20%7C%20Gemini%20%7C%20Azure%20OpenAI-7c3aed)
 
 <p align="center">
   <img src="docs/images/login.png" alt="Retriv sign-in page" width="49%">
