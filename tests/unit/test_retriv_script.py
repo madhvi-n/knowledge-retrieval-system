@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).parents[2] / "deploy" / "vm" / "retriv.sh"
+SECRETS_SCRIPT = SCRIPT.with_name("retriv-secrets.sh")
 
 DOCKER = r"""#!/usr/bin/env bash
 args="$*"
@@ -29,6 +30,25 @@ exit 0
 """
 
 
+# Stands in for the VM's identity endpoint, Key Vault and Blob storage. Logs its arguments, and what came on stdin (the
+# Authorization header, which must never be an argument), as one line per call.
+CURL = r"""#!/usr/bin/env bash
+args="$*"
+input=""
+[[ " $args " == *" -K - "* ]] && input="$(cat)"
+echo "curl $args stdin:${input//$'\n'/ }" >>"$STUB_LOG"
+case "$args" in
+  *169.254.169.254*) [ -n "${FAIL_TOKEN:-}" ] && exit 22; echo '{"access_token":"tok-123"}' ;;
+  *"-T "*) [ -n "${FAIL_UPLOAD:-}" ] && exit 22; true ;;
+  *.vault.azure.net/secrets/*)
+    name="${args##*/secrets/}"; name="${name%%\?*}"
+    [ "$name" = "${FAIL_SECRET:-}" ] && exit 22
+    printf '{"value":"v-%s"}' "$name" ;;
+esac
+exit 0
+"""
+
+
 @pytest.fixture
 def vm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A folder laid out like ~/<folder> on the VM, with fake binaries first on PATH."""
@@ -38,7 +58,8 @@ def vm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (root / ".env").write_text("POSTGRES_PASSWORD=x\n")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name, body in {"docker": DOCKER, "sudo": '#!/bin/sh\nexec "$@"\n', "flock": "#!/bin/sh\nexit 0\n"}.items():
+    stubs = {"docker": DOCKER, "curl": CURL, "sudo": '#!/bin/sh\nexec "$@"\n', "flock": "#!/bin/sh\nexit 0\n"}
+    for name, body in stubs.items():
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
@@ -51,6 +72,8 @@ def release(root: Path, name: str) -> Path:
     path = root / "releases" / name
     (path / "deploy" / "vm").mkdir(parents=True)
     (path / "deploy" / "vm" / "docker-compose.yml").write_text("services: {}\n")
+    shutil.copy(SECRETS_SCRIPT, path / "deploy" / "vm" / "retriv-secrets.sh")
+    (path / "deploy" / "vm" / "otel-collector.yaml").write_text("receivers: {}\n")
     return path
 
 
@@ -216,3 +239,74 @@ def test_without_a_proxy_network_nothing_is_connected(vm: Path) -> None:
     result = run(vm, "deploy", str(release(vm, "one")))
     assert result.returncode == 0, result.stderr
     assert not any("network connect" in line or "Networks" in line for line in log(vm))
+
+
+# ---------------------------------------------------------------- Azure: Key Vault, Blob backups, telemetry
+
+BLOB = "https://acct.blob.core.windows.net/retriv-backups"
+VAULT = "https://my-kv.vault.azure.net"
+
+
+def test_backups_are_copied_to_blob_storage_with_the_token_kept_off_the_command_line(vm: Path) -> None:
+    (vm / ".env").write_text(f"POSTGRES_PASSWORD=x\nBACKUP_BLOB_URL={BLOB}\n")
+    run(vm, "deploy", str(release(vm, "one")))
+    result = run(vm, "backup")
+    assert result.returncode == 0, result.stderr
+    uploads = [line for line in log(vm) if line.startswith("curl") and "-T " in line]
+    names = sorted(line.split(f"{BLOB}/")[1].split()[0] for line in uploads)
+    assert [n.split(".", 1)[1] for n in names] == ["appdata.tar", "dump"]
+    for line in log(vm):
+        if line.startswith("curl"):
+            assert "tok-123" not in line.split("stdin:")[0]  # never an argument other users could read with ps
+    assert all('"Authorization: Bearer tok-123"' in line for line in uploads)
+    assert "\tupload\t" in (vm / "state" / "history.log").read_text()
+
+
+def test_a_failed_upload_is_reported_but_the_local_backup_stands(vm: Path) -> None:
+    (vm / ".env").write_text(f"POSTGRES_PASSWORD=x\nBACKUP_BLOB_URL={BLOB}\n")
+    run(vm, "deploy", str(release(vm, "one")))
+    result = run(vm, "backup", FAIL_UPLOAD="1")
+    assert result.returncode == 0 and "NOT copied to Blob storage" in result.stderr
+    assert len(list((vm / "backups").glob("*.dump"))) == 1
+    assert "upload\t" in (vm / "state" / "history.log").read_text().split("backup\t")[-1]
+    assert "\tfailed" in (vm / "state" / "history.log").read_text().splitlines()[-1]
+
+
+def test_without_a_blob_url_nothing_leaves_the_vm(vm: Path) -> None:
+    run(vm, "deploy", str(release(vm, "one")))
+    assert run(vm, "backup").returncode == 0
+    assert not any(line.startswith("curl") for line in log(vm))
+
+
+def test_a_deploy_writes_the_secrets_from_key_vault_into_env_first(vm: Path) -> None:
+    (vm / ".env").write_text(f"POSTGRES_PASSWORD=old\nKEY_VAULT_URL={VAULT}\nPROXY_NETWORK=\nANSWER_PROVIDER=fake\n")
+    result = run(vm, "deploy", str(release(vm, "one")))
+    assert result.returncode == 0, result.stderr
+    env = (vm / ".env").read_text().splitlines()
+    assert "ANSWER_PROVIDER=fake" in env and f"KEY_VAULT_URL={VAULT}" in env  # other settings are kept
+    assert "POSTGRES_PASSWORD=v-retriv-postgres-password" in env and "POSTGRES_PASSWORD=old" not in env
+    assert "AZURE_OPENAI_KEY=v-aiservices-key" in env and "DOCUMENT_INTELLIGENCE_KEY=v-aiservices-key" in env
+    assert "APPLICATIONINSIGHTS_CONNECTION_STRING=v-appinsights-connection-string" in env
+    assert stat.S_IMODE((vm / ".env").stat().st_mode) == 0o600
+    calls = log(vm)
+    last_secret = max(i for i, line in enumerate(calls) if "/secrets/" in line)
+    assert last_secret < next(i for i, line in enumerate(calls) if " up -d" in line)
+    assert not any("tok-123" in line.split("stdin:")[0] for line in calls if line.startswith("curl"))
+
+
+def test_one_missing_secret_stops_the_deploy_and_leaves_env_alone(vm: Path) -> None:
+    before = f"POSTGRES_PASSWORD=old\nKEY_VAULT_URL={VAULT}\n"
+    (vm / ".env").write_text(before)
+    result = run(vm, "deploy", str(release(vm, "one")), FAIL_SECRET="aiservices-key")
+    assert result.returncode == 1 and "could not read the secrets from Key Vault" in result.stderr
+    assert (vm / ".env").read_text() == before
+    assert not any(" up -d" in line for line in log(vm))
+    assert [p.name for p in vm.iterdir() if p.name.startswith(".env.")] == []  # no temporary file left behind
+
+
+def test_the_telemetry_collector_starts_only_when_there_is_somewhere_to_send(vm: Path) -> None:
+    run(vm, "deploy", str(release(vm, "one")))
+    assert not any("otel-collector" in line for line in log(vm) if " up -d" in line)
+    (vm / ".env").write_text("POSTGRES_PASSWORD=x\nAPPLICATIONINSIGHTS_CONNECTION_STRING=InstrumentationKey=abc\n")
+    run(vm, "deploy", str(release(vm, "two")))
+    assert [line for line in log(vm) if " up -d" in line][-1].endswith("redis otel-collector")

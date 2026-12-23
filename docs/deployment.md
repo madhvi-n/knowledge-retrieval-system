@@ -22,7 +22,8 @@ needs the deploy user, key and secrets below. Answers use the offline stand-in m
 └── state/              # current, previous, history.log
 ```
 
-Containers (project `retriv`): `api`, `worker`, `web` (127.0.0.1:8081), `postgres`, `redis`, and `migrate`, a one-off
+Containers (project `retriv`): `api`, `worker`, `web` (127.0.0.1:8081), `postgres`, `redis`, `otel-collector` (only when
+Application Insights is configured, see "Azure services"), and `migrate`, a one-off
 step that runs to completion on every start (it applies the migrations as the database owner and sets up the limited
 database login the API and worker use, so it shows as `Exited (0)` afterwards). Data lives in the
 Docker volumes `appdata` and `pgdata`. Check with `sudo docker compose -p retriv ps` in `deploy/vm`.
@@ -194,7 +195,8 @@ Limits for the API and worker can be raised in `.env` (`API_MEM_LIMIT`, `API_CPU
 
 - **Networks.** `front` joins web and API. `back` is internal (no route out) and joins only the API, worker, Postgres and
   Redis, so the internet-facing web container cannot reach the data stores. The worker also has an `egress` network
-  to reach model providers.
+  to reach model providers. `telemetry` is internal and joins only the API, the worker and the OpenTelemetry collector,
+  which alone also has `egress` to reach Application Insights.
 - **Redis has a password** (`REDIS_PASSWORD` in `.env`; `retriv.sh` adds one to an older `.env` the first time) and keeps
   nothing on disk.
 - **Readiness.** `/api/health` is a cheap "the process is up" answer. `/api/health/ready` also asks Postgres and Redis
@@ -231,8 +233,30 @@ ls -l ~/<folder>/backups                          # retriv-<UTC time>.dump  and 
   ```
 
   The user needs the same `sudo` rights for Docker that the deploy has. The backups sit on the VM's own disk, so
-  also copy them off the machine (for example to a storage account with soft delete) and try a restore on a
-  scratch Compose project (`COMPOSE_PROJECT_NAME=<scratch>`) now and then.
+  also copy them off the machine: set `BACKUP_BLOB_URL` (see "Azure services") and every backup is copied to Blob
+  storage. Try a restore on a scratch Compose project (`COMPOSE_PROJECT_NAME=<scratch>`) now and then.
+- **Copy to Blob storage.** With `BACKUP_BLOB_URL` set, `retriv.sh backup` streams both files to that container as the
+  VM's managed identity. A failed copy is logged (`upload ... failed` in `state/history.log`, a warning in the output)
+  but does not fail the backup or stop a deploy, because the local copy exists.
+
+## Azure services
+
+Each of these is off until its setting is in the VM's `.env`, so a release can ship before the Azure side is ready.
+Everything signs in as the VM's system-assigned managed identity (no stored Azure credential), and because the VM is
+shared, each role is granted on one secret or one container, not on the whole vault or account. `retriv.sh` needs
+only `curl` and `jq` for this; the access token goes to `curl` on standard input, never on its command line.
+
+| Setting in `.env` | What happens | Role the VM's identity needs |
+| --- | --- | --- |
+| `KEY_VAULT_URL=https://<vault>.vault.azure.net` | Every deploy first runs `retriv-secrets.sh`, which reads 8 secrets and rewrites 9 lines of `.env` (mode 600; other lines are kept). One failed lookup stops the deploy with `.env` untouched | Key Vault Secrets User on each of: `retriv-secret-key`, `retriv-totp-encryption-key`, `retriv-postgres-password`, `retriv-runtime-db-password`, `retriv-redis-password`, `aiservices-key`, `gemini-api-key`, `appinsights-connection-string` |
+| `BACKUP_BLOB_URL=https://<account>.blob.core.windows.net/<container>` | Every backup is also copied to that container | Storage Blob Data Contributor on that container |
+| `APPLICATIONINSIGHTS_CONNECTION_STRING` (written by the step above) | `retriv.sh` starts `otel-collector` (`deploy/vm/otel-collector.yaml`), which forwards traces and metrics to Application Insights. Set `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318` so the API and worker send to it | none (the connection string authorises it) |
+| `ANSWER_PROVIDER=azure_openai`, `AZURE_OPENAI_ENDPOINT` | Answers from an Azure OpenAI deployment; set the answer model to the deployment's name on the Settings page. `AZURE_OPENAI_REASONING_EFFORT` (default `low`) keeps GPT-5-family reasoning tokens from using up the answer cap; empty it for an older deployment | none (`AZURE_OPENAI_KEY` from the vault) |
+| `FILE_STORE=azure_blob`, `AZURE_STORAGE_ACCOUNT_URL`, `AZURE_STORAGE_CONTAINER` | Uploaded files are kept in Blob storage. Files uploaded before the switch stay on the volume and are not found: upload them again | Storage Blob Data Contributor on that container |
+| `DOCUMENT_INTELLIGENCE_ENDPOINT` | Pages with no text layer are sent to Document Intelligence `prebuilt-read` | none (`DOCUMENT_INTELLIGENCE_KEY` from the vault) |
+
+Rolling back: model and telemetry settings can be switched back freely. Switching `FILE_STORE` back to `local` hides
+files uploaded since the switch, so do that only together with a restore from backup.
 
 ## Secrets: what goes where
 
@@ -240,7 +264,7 @@ ls -l ~/<folder>/backups                          # retriv-<UTC time>.dump  and 
 | --- | --- | --- |
 | VM address, deploy user, deploy key, VM host key | GitHub environment **secrets** (`production`) | The key signs in to the VM as `retriv-deploy`; its `sudo` reaches only the folder's owner and `docker login`/`logout` |
 | Registry pull token | GitHub's automatic `GITHUB_TOKEN`, valid for the run only | Nothing to store |
-| `SECRET_KEY`, `TOTP_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `RUNTIME_DB_PASSWORD`, `REDIS_PASSWORD` | `~/<username>/.env` on the VM (mode 600), generated once (`retriv.sh` adds the last two if they are missing) | Never pass through GitHub. The database owner's `POSTGRES_PASSWORD` reaches only the migrate and Postgres containers; the API and worker get `RUNTIME_DB_PASSWORD`, for a login that cannot touch the audit log's history |
+| `SECRET_KEY`, `TOTP_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `RUNTIME_DB_PASSWORD`, `REDIS_PASSWORD` | `~/<username>/.env` on the VM (mode 600), generated once (`retriv.sh` adds the last two if they are missing). With `KEY_VAULT_URL` set, the vault is the source and each deploy rewrites them from it (see "Azure services") | Never pass through GitHub. The database owner's `POSTGRES_PASSWORD` reaches only the migrate and Postgres containers; the API and worker get `RUNTIME_DB_PASSWORD`, for a login that cannot touch the audit log's history |
 | `ANTHROPIC_API_KEY` (optional) | On the VM in `.env`, or as a GitHub environment **secret** if you want it rotated from GitHub | A real key: never in the repository or in chat |
 | `POSTHOG_KEY`, `POSTHOG_HOST`, `POSTHOG_ORIGINS`, `ORGANISATION_NAME`, `COOKIE_POLICY_CONTACT` | `.env` on the VM | Public project settings, not secrets |
 

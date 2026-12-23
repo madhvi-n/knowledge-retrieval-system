@@ -88,11 +88,30 @@ def test_only_the_api_reaches_redis_and_the_worker_reaches_only_postgres() -> No
     }
     assert members["back"] == {"api", "postgres", "redis"}
     assert members["dbonly"] == {"worker", "migrate", "postgres"}  # the worker opens untrusted files: no Redis for it
-    assert members["egress"] == {"worker"}
+    assert members["egress"] == {"worker", "otel-collector"}
     assert compose["services"]["redis"]["networks"] == ["back"]
     for name in ("postgres", "redis"):
         assert "ports" not in compose["services"][name]
     assert compose["services"]["web"]["networks"] == ["front"]  # internet-facing: cannot see the data stores
+
+
+def test_telemetry_has_its_own_internal_network_that_the_web_container_cannot_reach() -> None:
+    compose = _compose()
+    assert compose["networks"]["telemetry"] == {"internal": True}
+    members = {name for name, svc in compose["services"].items() if "telemetry" in svc.get("networks", [])}
+    assert members == {"api", "worker", "otel-collector"}
+    collector = compose["services"]["otel-collector"]
+    assert collector["networks"] == ["telemetry", "egress"]
+    assert "env_file" not in collector and list(collector["environment"]) == ["APPLICATIONINSIGHTS_CONNECTION_STRING"]
+    assert collector["read_only"] is True and "ports" not in collector
+    config = yaml.safe_load((ROOT / "deploy" / "vm" / "otel-collector.yaml").read_text())
+    assert config["service"]["pipelines"]["traces"]["exporters"] == ["azuremonitor"]
+
+
+def test_every_file_the_vm_stack_needs_travels_with_a_release() -> None:
+    deploy = (ROOT / ".github" / "workflows" / "deploy.yml").read_text()
+    for name in ("docker-compose.yml", "Caddyfile", "retriv.sh", "retriv-secrets.sh", "otel-collector.yaml"):
+        assert f"deploy/vm/{name}" in deploy, name
 
 
 def test_the_app_never_holds_the_database_owners_password() -> None:

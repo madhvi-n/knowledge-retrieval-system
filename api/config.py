@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     first_token_seconds: float = 10.0  # wait this long for a first word before using the secondary
     azure_openai_endpoint: str = ""
     azure_openai_key: str = ""
+    azure_openai_reasoning_effort: str = "low"  # low, medium or high for GPT-5-family deployments; empty sends none
     # Azure (milestone 10). Locally everything stays "local"/"postgres"; production sets these in the environment.
     search_backend: str = "local"  # local (FAISS + BM25 files) or azure_search
     azure_search_endpoint: str = ""

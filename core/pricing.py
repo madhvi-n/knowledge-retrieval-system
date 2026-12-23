@@ -18,7 +18,7 @@ PRICES_USD_PER_MILLION: dict[str, tuple[float, float]] = {
     "claude-haiku-4-5-20251001": (1.00, 5.00),
     "claude-sonnet-5-5": (3.00, 15.00),
     "claude-opus-5-5": (15.00, 75.00),
-    "gemini-3.5-flash-lite": (0.10, 0.40),
+    "gemini-3.5-flash-lite": (0.30, 2.50),  # Google's paid-tier list price, checked 22 Dec 2026
     "gemini-3.8-flash": (0.30, 2.50),
     # Embedding models: input only.
     "gemini-embedding-001": (0.15, 0.0),

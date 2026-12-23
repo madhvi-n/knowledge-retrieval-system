@@ -238,7 +238,8 @@ jobs:
           as_owner=""
           [ -z "$VM_USER" ] || as_owner="sudo -u $VM_USER "
           # Only the Compose file and the scripts travel; the code is already inside the images.
-          tar -czf /tmp/release.tgz deploy/vm/docker-compose.yml deploy/vm/Caddyfile deploy/vm/retriv.sh
+          tar -czf /tmp/release.tgz deploy/vm/docker-compose.yml deploy/vm/Caddyfile deploy/vm/retriv.sh \
+            deploy/vm/retriv-secrets.sh deploy/vm/otel-collector.yaml
           {
             echo "API_IMAGE=$API_IMAGE"
             echo "WEB_IMAGE=$WEB_IMAGE"

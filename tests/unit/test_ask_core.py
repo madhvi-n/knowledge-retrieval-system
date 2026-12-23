@@ -152,6 +152,21 @@ def test_azure_chat_streams_the_text_of_each_chunk() -> None:
     assert [m["role"] for m in body["messages"]] == ["system", "user"]
 
 
+def test_azure_asks_gpt5_deployments_for_low_reasoning_effort_unless_turned_off() -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, text="data: [DONE]\n\n", headers={"content-type": "text/event-stream"})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    for effort in ("low", ""):
+        provider = AzureOpenAIProvider("https://aoai.example/", "k", reasoning_effort=effort, client=client)
+        list(provider.stream_chat(system="s", prompt="p", model="m", max_tokens=1))
+    assert bodies[0]["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in bodies[1]  # older, non-reasoning deployments reject the field
+
+
 def test_azure_errors_are_raised() -> None:
     with pytest.raises(httpx.HTTPStatusError):
         list(azure(lambda r: httpx.Response(429)).stream_chat(system="s", prompt="p", model="m", max_tokens=1))

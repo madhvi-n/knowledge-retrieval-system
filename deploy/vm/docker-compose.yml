@@ -12,7 +12,10 @@
 # Networks: `front` joins web and api; `back` is internal (no route out) and joins only api, Postgres and Redis, so the
 # internet-facing web container cannot reach the data stores; `dbonly` is internal too and joins Postgres, the worker and
 # the one-off migrate step, so the worker (which opens untrusted files) cannot reach Redis; `egress` gives the worker a
-# way out to model providers. Redis needs REDIS_PASSWORD in .env (retriv.sh adds one if it is missing).
+# way out to model providers. Redis needs REDIS_PASSWORD in .env (retriv.sh adds one if it is missing). `telemetry` is
+# internal and joins only the API, the worker and the OpenTelemetry collector (the web container cannot reach it); the
+# collector also has `egress` to send to Application Insights. retriv.sh starts the collector only when
+# APPLICATIONINSIGHTS_CONNECTION_STRING is set in .env.
 #
 # Database logins: `migrate` runs once per start as the database owner (POSTGRES_PASSWORD), applies the migrations and
 # creates the limited `retriv_app` login (RUNTIME_DB_PASSWORD, db/roles.py). The API and worker use only that login: it
@@ -79,7 +82,7 @@ services:
       INDEX_DIR: /data/index
       EMBEDDING_CACHE_DIR: ""
     volumes: [appdata:/data]
-    networks: [front, back]
+    networks: [front, back, telemetry]
     healthcheck:
       # Ready, not just alive: the database and Redis must answer (a 503 makes urlopen raise, so the check fails).
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/health/ready', timeout=5)"]
@@ -122,8 +125,19 @@ services:
       REDIS_PASSWORD: ""
       REDIS_URL: redis://redis-not-used-here:6379/0
     volumes: [appdata:/data]
-    networks: [dbonly, egress]
+    networks: [dbonly, egress, telemetry]
     depends_on: {api: {condition: service_healthy}}
+  otel-collector:
+    <<: *hardening
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    read_only: true
+    mem_limit: 256m
+    cpus: 0.5
+    command: ["--config=/etc/otelcol/config.yaml"]
+    # Only its own setting: no env_file, so none of the app's secrets.
+    environment: {APPLICATIONINSIGHTS_CONNECTION_STRING: "${APPLICATIONINSIGHTS_CONNECTION_STRING:-}"}
+    volumes: [./otel-collector.yaml:/etc/otelcol/config.yaml:ro]
+    networks: [telemetry, egress]
   postgres:
     <<: *hardening
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -162,4 +176,5 @@ networks:
   back: {internal: true}
   dbonly: {internal: true}
   egress: {}
+  telemetry: {internal: true}
 volumes: {appdata: {}, pgdata: {}, caddy_data: {}, caddy_config: {}}

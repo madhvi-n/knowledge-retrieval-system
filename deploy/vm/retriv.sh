@@ -4,12 +4,14 @@
 #
 #   retriv.sh deploy <release-dir>   build and start that release; go back to the previous one if it is not healthy
 #   retriv.sh rollback               start the previous release again (data is kept)
-#   retriv.sh backup                 dump the database and archive the uploaded files into backups/ (mode 600, last 7 kept)
+#   retriv.sh backup                 dump the database and archive the uploaded files into backups/ (mode 600, last 7 kept),
+#                                    then copy them to Blob storage when BACKUP_BLOB_URL is set in .env
 #   retriv.sh restore <backup> --yes put a backup back (database and files together); the stack is stopped meanwhile
 #   retriv.sh prune                  remove this project's images that no release uses (nothing of other apps)
 #   retriv.sh status                 which release is current, what runs, and whether the API reports ready
 #
 # Every deploy that follows a previous release takes a backup first (set SKIP_BACKUP=1 to skip it, not recommended).
+# With KEY_VAULT_URL in .env, a deploy first rewrites the secrets in .env from Key Vault (retriv-secrets.sh).
 
 # A release is a folder under releases/ holding the code at one commit. `current` and `previous` record which.
 set -euo pipefail
@@ -30,6 +32,8 @@ mkdir -p "$STATE"
 exec 9>"$STATE/.lock"
 flock -n 9 || { echo "another deploy or rollback is running" >&2; exit 1; }
 
+# One setting from .env (the last line wins, quotes dropped); empty when it is not there.
+env_value() { sed -n "s/^$1=//p" "$ROOT/.env" 2>/dev/null | tail -n 1 | tr -d '"'; }
 read_state() { if [ -s "$STATE/$1" ]; then cat "$STATE/$1"; fi; }
 write_state() { printf '%s\n' "$2" >"$STATE/$1.tmp" && mv "$STATE/$1.tmp" "$STATE/$1"; }
 # A release from the GitHub Actions deploy has a release.env naming the images CI built; one from the laptop set-up
@@ -87,6 +91,33 @@ backup() {
   { printf '%s\n' "$BACKUP_DIR"/retriv-*.dump | sort -r | tail -n +"$((KEEP_BACKUPS + 1))" | while read -r old; do rm -f "$old" "${old%.dump}.appdata.tar"; done; } || true
   printf '%s\tbackup\t%s\tok\n' "$(date -u +%FT%TZ)" "$(basename "$base")" >>"$STATE/history.log"
   echo "backed up to $base.dump and $base.appdata.tar"
+  # The copy off the VM is best effort: the local backup exists, so a failed upload is reported (in history.log and the
+  # cron log) but does not stop a deploy.
+  if [ -n "$(env_value BACKUP_BLOB_URL)" ]; then
+    if upload_backup "$base.dump" "$base.appdata.tar"; then
+      printf '%s\tupload\t%s\tok\n' "$(date -u +%FT%TZ)" "$(basename "$base")" >>"$STATE/history.log"
+      echo "copied to $(env_value BACKUP_BLOB_URL)"
+    else
+      printf '%s\tupload\t%s\tfailed\n' "$(date -u +%FT%TZ)" "$(basename "$base")" >>"$STATE/history.log"
+      echo "WARNING: the backup was NOT copied to Blob storage; it is only on this VM" >&2
+    fi
+  fi
+}
+
+# Copy a backup's files to the Blob container in BACKUP_BLOB_URL (https://<account>.blob.core.windows.net/<container>),
+# signed in as the VM's managed identity, which needs "Storage Blob Data Contributor" on that container. Streams each file.
+# The token goes to curl on stdin, not on its command line, where other users of this shared VM could read it (ps).
+upload_backup() {
+  local url tok f
+  url="$(env_value BACKUP_BLOB_URL)"; url="${url%/}"
+  [[ "$url" =~ ^https://[a-z0-9]+\.blob\.core\.windows\.net/[a-z0-9-]+$ ]] || { echo "BACKUP_BLOB_URL is not a blob container address" >&2; return 1; }
+  tok="$(curl -sf -H Metadata:true 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://storage.azure.com' | jq -er .access_token)" ||
+    { echo "the VM's identity gave no storage token" >&2; return 1; }
+  for f in "$@"; do
+    printf 'header = "Authorization: Bearer %s"\n' "$tok" |
+      curl -sf -K - -T "$f" -H "x-ms-version: 2023-11-03" -H "x-ms-blob-type: BlockBlob" -o /dev/null "$url/$(basename "$f")" ||
+      { echo "could not upload $(basename "$f") to $url" >&2; return 1; }
+  done
 }
 
 # Put a backup back. Stops the API and worker, replaces the database contents and the appdata volume, starts them again.
@@ -122,11 +153,17 @@ start() {
     fi
   done
   ln -sf "$ROOT/.env" "$1/deploy/vm/.env"
+  # The OpenTelemetry collector runs only when there is somewhere to send to; a release without it in its Compose file
+  # (one from before it existed) cannot start it either.
+  local services=(api worker web postgres redis)
+  if [ -n "$(env_value APPLICATIONINSIGHTS_CONNECTION_STRING)" ] && [ -f "$1/deploy/vm/otel-collector.yaml" ]; then
+    services+=(otel-collector)
+  fi
   if [ -f "$1/release.env" ]; then
     compose "$1" pull --quiet api web  # the worker uses the API image
-    compose "$1" up -d --remove-orphans api worker web postgres redis
+    compose "$1" up -d --remove-orphans "${services[@]}"
   else
-    compose "$1" up -d --build --remove-orphans api worker web postgres redis
+    compose "$1" up -d --build --remove-orphans "${services[@]}"
   fi
   # A reverse proxy owned by another app on the machine (for example the Caddy that holds ports 80 and 443) reaches the
   # web container by name over a Docker network it shares with it, named by PROXY_NETWORK in .env. Recreating the
@@ -146,6 +183,11 @@ case "${1:-status}" in
     [ -f "$new/deploy/vm/docker-compose.yml" ] || { echo "$new is not a release" >&2; exit 1; }
     [ -f "$ROOT/.env" ] || [ -f "$ROOT/deploy/vm/.env" ] || { echo "no .env: run the Playwright set-up first" >&2; exit 1; }
     current="$(read_state current)"
+    # Secrets from Key Vault, before anything else changes: a failed lookup stops here with .env untouched.
+    if [ -n "$(env_value KEY_VAULT_URL)" ]; then
+      KEY_VAULT_URL="$(env_value KEY_VAULT_URL)" bash "$new/deploy/vm/retriv-secrets.sh" "$ROOT/.env" ||
+        { echo "not deploying: could not read the secrets from Key Vault" >&2; exit 1; }
+    fi
     # A release after a previous one may migrate the database: keep a copy to go back to (D4 in docs/security/).
     if [ -n "$current" ] && [ "${SKIP_BACKUP:-0}" != 1 ]; then
       backup || { echo "not deploying without a backup (SKIP_BACKUP=1 overrides)" >&2; exit 1; }
