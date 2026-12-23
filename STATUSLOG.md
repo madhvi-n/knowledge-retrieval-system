@@ -8,6 +8,13 @@ Entry format: **what happened**, **cause**, **fix**, **commit**. Design choices 
 
 ## 2026-12-23 · First tagged release, rollout phase 1
 
+### The Gemini eval run crashed, then hung, on a busy judge model
+- **What happened:** the first Phase 5 run (Gemini 3.5 Flash-Lite, judged by gemini-3.8-flash) died twice on `503 UNAVAILABLE ... high demand` and kept none of the answers already scored. The third run indexed the corpus and then finished no question in an hour.
+- **Cause:** a provider error from the judge was not a `JudgeError`, so it ended the whole run. Then gemini-3.8-flash stopped answering without failing: a probe call took 47 minutes to time out, because the client's timeout measures the gap between bytes and the server kept trickling them. Flash-Lite itself answered in under a second.
+- **Fix:** the model judge asks again after 15 s and 45 s, then records a judge error for that one check and the run continues (with a test). The hang is not fixed: the Gemini client has no overall deadline per call, in the evals or in the app.
+- **Commit:** this pull request
+- **Watch for:** a Gemini call that stalls mid-stream holds its request with no limit. It needs a wall-clock deadline in `rag/providers/gemini.py`.
+
 ### CI on main failed on a Pillow advisory with no fix
 - **What happened:** the `backend` job failed at `pip-audit` on every push after #42 (tests, lint and types all passed).
 - **Cause:** GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940) in Pillow 13.0.0, the newest release, so there was nothing to upgrade to. It affects `ImageMath` integer divide and modulo only; Pillow reaches us through faiss-cpu, huggingface-hub and onnxruntime, and Retriv never imports PIL.

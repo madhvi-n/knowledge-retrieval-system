@@ -8,6 +8,7 @@ versioned prompts in evals/judges/ and reads back JSON.
 import json
 import re
 import secrets
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,9 @@ from rag.evidence import _content
 from rag.providers.base import ModelProvider
 
 PROMPTS = Path(__file__).parent / "judges"
+# A judge model that is busy (503, rate limits) is asked again after these waits, in seconds. If it still fails, that
+# one check is recorded as a judge error and the run carries on, instead of losing every answer scored so far.
+RETRY_WAITS = (15.0, 45.0)
 _CITE = re.compile(r"\[(\d+)\]")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 
@@ -119,9 +123,17 @@ class ModelJudge(Judge):
         for label, body in sections.items():
             fence_open, fence_close = f"<<<{label}-{nonce}", f"{label}-{nonce}>>>"
             parts.append(f"{fence_open}\n{_defence(_defence(body, fence_open), fence_close)}\n{fence_close}")
-        reply = "".join(
-            self.provider.stream_chat(system=system, prompt="\n\n".join(parts), model=self.model, max_tokens=1024)
-        )
+        prompt = "\n\n".join(parts)
+        for wait in (*RETRY_WAITS, None):
+            try:
+                reply = "".join(
+                    self.provider.stream_chat(system=system, prompt=prompt, model=self.model, max_tokens=1024)
+                )
+                break
+            except Exception as e:  # the provider's own errors: overloaded, rate-limited, network
+                if wait is None:
+                    raise JudgeError(f"{self.model} did not answer: {type(e).__name__}: {e}") from e
+                time.sleep(wait)
         return _json(reply)
 
     def faithfulness(self, answer: str, passages: list[str]) -> Verdict:
