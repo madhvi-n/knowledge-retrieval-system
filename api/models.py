@@ -31,7 +31,9 @@ class ModelHub:
         if name not in self._built:
             s = self._settings
             if name == "azure_openai":
-                self._built[name] = AzureOpenAIProvider(s.azure_openai_endpoint, s.azure_openai_key)
+                self._built[name] = AzureOpenAIProvider(
+                    s.azure_openai_endpoint, s.azure_openai_key, reasoning_effort=s.azure_openai_reasoning_effort
+                )
             elif name == "anthropic":
                 self._built[name] = AnthropicProvider(s.anthropic_api_key)
             elif name == "huggingface":

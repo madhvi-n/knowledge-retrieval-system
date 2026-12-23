@@ -1,0 +1,16 @@
+# OpenTelemetry collector for the VM stack: the API and worker send OTLP over HTTP on the internal `telemetry` network,
+# and the azuremonitor exporter forwards traces and metrics to Application Insights. retriv.sh starts it only when
+# APPLICATIONINSIGHTS_CONNECTION_STRING is set in .env; core/telemetry.py sends only when OTEL_EXPORTER_OTLP_ENDPOINT is.
+receivers:
+  otlp:
+    protocols:
+      http: {endpoint: 0.0.0.0:4318}
+processors:
+  memory_limiter: {check_interval: 1s, limit_mib: 200}  # under the container's 256 MB
+  batch: {}
+exporters:
+  azuremonitor: {connection_string: "${env:APPLICATIONINSIGHTS_CONNECTION_STRING}"}
+service:
+  pipelines:
+    traces: {receivers: [otlp], processors: [memory_limiter, batch], exporters: [azuremonitor]}
+    metrics: {receivers: [otlp], processors: [memory_limiter, batch], exporters: [azuremonitor]}

@@ -24,6 +24,7 @@ class AzureOpenAIProvider(ModelProvider):
         key: str | None = None,
         *,
         api_version: str = API_VERSION,
+        reasoning_effort: str | None = None,
         client: httpx.Client | None = None,
     ):
         endpoint = endpoint or os.environ.get("AZURE_OPENAI_ENDPOINT", "")
@@ -34,6 +35,12 @@ class AzureOpenAIProvider(ModelProvider):
         self._params = {"api-version": api_version}
         self._headers = {"api-key": key}
         self._client = client or httpx.Client(timeout=httpx.Timeout(60, connect=10))
+        # GPT-5-family deployments reason before answering, and those hidden tokens count against max_completion_tokens:
+        # without a low effort a long answer can come back short or empty. Empty sends nothing (older, non-reasoning
+        # deployments reject the field).
+        if reasoning_effort is None:
+            reasoning_effort = os.environ.get("AZURE_OPENAI_REASONING_EFFORT", "low")
+        self._reasoning_effort = reasoning_effort
 
     def embed(self, texts: Sequence[str], *, model: str, dim: int) -> Vector:
         rows: list[list[float]] = []
@@ -56,6 +63,8 @@ class AzureOpenAIProvider(ModelProvider):
             "max_completion_tokens": max_tokens,
             "stream": True,
         }
+        if self._reasoning_effort:
+            body["reasoning_effort"] = self._reasoning_effort
         with self._client.stream(
             "POST", f"{self._base}/{model}/chat/completions", params=self._params, headers=self._headers, json=body
         ) as r:
