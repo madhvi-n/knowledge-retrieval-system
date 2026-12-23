@@ -56,7 +56,6 @@ jobs:
           echo "DEPLOY_RUN=$deployed" >> "$GITHUB_ENV"
       - name: Create or update the release
         run: |
-          VERSION="${TAG#v}"
           if [ -n "$DEPLOY_RUN" ]; then
             echo "Deployed to production by [this run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${DEPLOY_RUN})." > notes.md
             flags=(--prerelease=false --latest)
@@ -75,9 +74,9 @@ jobs:
             fi
             gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body > generated.md
             { echo; cat generated.md; } >> notes.md
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md "${flags[@]}"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file notes.md "${flags[@]}"
           else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Retriv $VERSION" \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
               --notes-file notes.md --generate-notes "${flags[@]}"
           fi
           echo "### $summary" >> "$GITHUB_STEP_SUMMARY"

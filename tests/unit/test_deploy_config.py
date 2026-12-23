@@ -158,3 +158,10 @@ def test_every_base_image_is_pinned_by_digest() -> None:
     assert len(refs) >= 6
     unpinned = [r for r in refs if not re.search(r"@sha256:[0-9a-f]{64}$", r)]
     assert not unpinned, unpinned
+
+
+def test_a_release_is_titled_with_its_tag_alone() -> None:
+    for name in ("deploy.yml", "release.yml"):
+        workflow = (ROOT / ".github" / "workflows" / name).read_text()
+        titles = re.findall(r'--title "([^"]*)"', workflow)
+        assert titles and set(titles) == {"$TAG"}, name  # v0.2.0, not "Retriv 0.2.0"
