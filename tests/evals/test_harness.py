@@ -136,6 +136,35 @@ def test_judged_metrics_are_averaged_and_a_broken_judge_reply_is_recorded_not_fa
     assert result["judge"]["name"] == "stub"
 
 
+class Busy(FakeProvider):
+    """A judge model that is overloaded for its first `fails` calls, then answers."""
+
+    def __init__(self, fails: int):
+        super().__init__()
+        self.fails, self.calls = fails, 0
+
+    def stream_chat(self, *, system: str, prompt: str, model: str, max_tokens: int) -> Iterator[str]:
+        self.calls += 1
+        if self.calls <= self.fails:
+            raise RuntimeError("503 UNAVAILABLE: high demand")
+        yield '{"claims": [{"text": "x", "supported": true}]}'
+
+
+def test_a_busy_judge_model_is_asked_again_then_recorded_as_a_judge_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from evals import judge as judge_module
+
+    monkeypatch.setattr(judge_module, "RETRY_WAITS", (0.0, 0.0))
+    recovers = Busy(fails=2)
+    assert judge_module.ModelJudge(recovers, "m").faithfulness("A [1].", ["p"]).score == 1.0
+    assert recovers.calls == 3
+    with pytest.raises(JudgeError, match="did not answer"):
+        judge_module.ModelJudge(Busy(fails=3), "m").faithfulness("A [1].", ["p"])
+    # In a run that is one recorded judge error per check, not a crash that loses every scored answer.
+    few = [g for g in corpus.load_golden() if g["type"] == "fact"][:3]
+    result = evaluate(CONFIG, golden=few, thresholds={}, judge=judge_module.ModelJudge(Busy(fails=10**6), "m"))
+    assert any("did not answer" in e for i in result["items"] for e in i["judge_errors"])
+
+
 def test_the_heuristic_judge_prefers_supported_claims() -> None:
     judge = HeuristicJudge()
     passages = ["Employees receive twenty five days of paid annual leave each calendar year."]
