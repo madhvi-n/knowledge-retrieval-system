@@ -2,8 +2,8 @@ name: rollback
 
 # Puts an earlier release back on the shared Azure VM. Started by hand only: Actions > rollback > Run workflow (on main).
 #   version empty   start the release before the current one again (retriv.sh rollback); its images are still on the VM
-#   version vX.Y.Z  start that version again. It must have a GitHub Release (deploy.yml publishes one only after a
-#                   successful deploy), and its release folder must still be on the VM (retriv.sh keeps the last five)
+#   version vX.Y.Z  start that version again. It must have a full GitHub Release, not a pre-release (deploy.yml
+#                   publishes one only after a successful deploy), and its release folder must still be on the VM (retriv.sh keeps the last five)
 # Data is kept: migrations are additive, and retriv.sh takes a backup before starting an earlier version.
 # Like a deploy it waits for approval on the `production` environment. Setup: docs/deployment.md.
 on:
@@ -48,8 +48,10 @@ jobs:
           printf '### Rollback to %s\n\n%s\n' "${VERSION:-the previous release}" "$REASON" >> "$GITHUB_STEP_SUMMARY"
           [ -z "$VERSION" ] && exit 0
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$VERSION' is not a version (vX.Y.Z)"; exit 1; }
-          gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null \
+          pre=$(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease) \
             || { echo "::error::$VERSION has no GitHub Release, so it never deployed successfully"; exit 1; }
+          # release.yml publishes tags that have not deployed as pre-releases.
+          [ "$pre" = false ] || { echo "::error::$VERSION is a pre-release: it never deployed successfully"; exit 1; }
       - name: Install the deploy key and the pinned host key
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}

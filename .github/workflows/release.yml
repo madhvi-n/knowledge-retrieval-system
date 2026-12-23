@@ -1,0 +1,83 @@
+name: release
+
+# Creates the GitHub Release for a version tag by hand: Actions > release > Run workflow (on main).
+#   tag empty    the newest vX.Y.Z tag in the repository
+#   tag vX.Y.Z   that tag
+# A tag whose deploy succeeded gets a full release (Latest). A tag that has not deployed yet gets a pre-release marked
+# "not deployed yet", never Latest; the deploy's publish job turns it into a full release when the deploy succeeds.
+# rollback.yml only goes back to full releases, so a pre-release never counts as a version that ran in production.
+# Generated notes list the pull requests merged since the previous tag (docs/releases.md).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (vX.Y.Z). Empty: the newest version tag"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # create or edit the GitHub Release
+      actions: read # find the deploy run for the tag
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Pick the tag
+        run: |
+          if [ -z "$TAG" ]; then
+            TAG=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --paginate --jq '.[].ref' \
+              | sed 's#^refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
+            [ -n "$TAG" ] || { echo "::error::the repository has no vX.Y.Z tag yet"; exit 1; }
+          fi
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TAG' is not a version (vX.Y.Z)"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null \
+            || { echo "::error::$TAG is not a tag in this repository"; exit 1; }
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Did that tag deploy?
+        run: |
+          # The newest deploy run for the tag whose "Deploy to production" job succeeded.
+          deployed=""
+          for run in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy.yml --branch "$TAG" --limit 20 \
+                         --json databaseId --jq '.[].databaseId'); do
+            result=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json jobs \
+                       --jq '.jobs[] | select(.name == "Deploy to production") | .conclusion')
+            if [ "$result" = success ]; then
+              deployed="$run"; break
+            fi
+          done
+          echo "DEPLOY_RUN=$deployed" >> "$GITHUB_ENV"
+      - name: Create or update the release
+        run: |
+          VERSION="${TAG#v}"
+          if [ -n "$DEPLOY_RUN" ]; then
+            echo "Deployed to production by [this run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${DEPLOY_RUN})." > notes.md
+            flags=(--prerelease=false --latest)
+            summary="$TAG deployed, so it is a full release"
+          else
+            echo "**Not deployed yet.** This becomes a full release when the deploy run for $TAG succeeds." > notes.md
+            flags=(--prerelease --latest=false)
+            summary="$TAG has not deployed, so it is a pre-release"
+          fi
+          if pre=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease 2>/dev/null); then
+            # A full release came from the deploy's publish job, with the image digests: keep it. Promote a
+            # pre-release only once its tag has deployed.
+            if [ "$pre" = false ] || [ -z "$DEPLOY_RUN" ]; then
+              echo "::notice::$TAG already has a release; leaving it as it is"
+              exit 0
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body > generated.md
+            { echo; cat generated.md; } >> notes.md
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md "${flags[@]}"
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Retriv $VERSION" \
+              --notes-file notes.md --generate-notes "${flags[@]}"
+          fi
+          echo "### $summary" >> "$GITHUB_STEP_SUMMARY"

@@ -298,7 +298,9 @@ jobs:
 
           EOF
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+            # It may be a "not deployed yet" pre-release from release.yml: make it the full, latest release.
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body >> notes.md
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md --prerelease=false --latest
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Retriv $VERSION" \
               --notes-file notes.md --generate-notes
