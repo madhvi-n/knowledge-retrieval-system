@@ -23,7 +23,7 @@ jobs:
       # comes in only through faiss-cpu, huggingface-hub and onnxruntime; Retriv never imports PIL or runs ImageMath.
       # Drop the ignore once a fixed Pillow ships (docs/decisions.md).
       - run: pip install pip-audit && pip-audit --require-hashes -r requirements.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: {node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json}
       - run: npm audit --audit-level=high
         working-directory: web
