@@ -1,7 +1,7 @@
 # Local run: docker compose up
 services:
   postgres:
-    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
     environment:
       POSTGRES_USER: retriv
       POSTGRES_PASSWORD: retriv   # local development only
