@@ -140,7 +140,7 @@ services:
     networks: [telemetry, egress]
   postgres:
     <<: *hardening
-    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
     # The entrypoint starts as root, fixes ownership of the data folder and steps down to `postgres`.
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     read_only: true
