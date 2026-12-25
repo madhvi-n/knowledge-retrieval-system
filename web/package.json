@@ -15,7 +15,7 @@
   "dependencies": {
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/geist-mono": "5.3.1",
-    "@tabler/icons-react": "3.57.0",
+    "@tabler/icons-react": "3.61.0",
     "posthog-js": "1.458.9",
     "qrcode": "1.5.4",
     "react": "19.0.0",
