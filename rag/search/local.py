@@ -2,11 +2,14 @@
 
 The collection filter runs before ranking on both sides: FAISS only scores allowed rows,
 and BM25 is built from the allowed passages alone so other collections cannot change the
-scores. Indexes are saved as JSON plus a .npy file; nothing is pickled.
+scores. That BM25 model is cached per set of allowed collections, keeping only the most
+recently used few: each one holds term counts for every passage it covers. Indexes are
+saved as JSON plus a .npy file; nothing is pickled.
 """
 
 import json
 import re
+from collections import OrderedDict
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict
 from pathlib import Path
@@ -21,6 +24,7 @@ from rag.search.fusion import reciprocal_rank_fusion
 
 _WORD = re.compile(r"[a-z0-9]+")
 _FORMAT = 1
+BM25_CACHE_SIZE = 8
 
 
 def tokenize(text: str) -> list[str]:
@@ -28,14 +32,15 @@ def tokenize(text: str) -> list[str]:
 
 
 class LocalBackend(SearchBackend):
-    def __init__(self, dim: int):
+    def __init__(self, dim: int, bm25_cache_size: int = BM25_CACHE_SIZE):
         self.dim = dim
+        self._bm25_cache_size = bm25_cache_size
         self._chunks: list[Chunk] = []
         self._tokens: list[list[str]] = []
         self._vectors: Vector = np.zeros((0, dim), dtype=np.float32)
         self._version = 0
         self._faiss: faiss.IndexFlatIP | None = None
-        self._bm25_cache: dict[tuple[int, frozenset[str]], tuple[list[int], BM25Okapi]] = {}
+        self._bm25_cache: OrderedDict[frozenset[str], tuple[list[int], BM25Okapi]] = OrderedDict()
 
     @property
     def index_version(self) -> int:
@@ -101,10 +106,26 @@ class LocalBackend(SearchBackend):
         return [(int(i), float(s)) for s, i in zip(scores[0], ids[0], strict=True) if i != -1]
 
     def _bm25(self, allowed: Collection[str], rows: list[int]) -> tuple[list[int], BM25Okapi]:
-        key = (self._version, frozenset(allowed))
-        if key not in self._bm25_cache:
+        key = frozenset(allowed)
+        if key in self._bm25_cache:
+            self._bm25_cache.move_to_end(key)
+        else:
             self._bm25_cache[key] = (rows, BM25Okapi([self._tokens[i] for i in rows]))
+            while len(self._bm25_cache) > self._bm25_cache_size:
+                self._bm25_cache.popitem(last=False)
         return self._bm25_cache[key]
+
+    def recent_scopes(self) -> list[frozenset[str]]:
+        """The collection sets BM25 is cached for, most recently searched first."""
+        return list(reversed(self._bm25_cache))
+
+    def warm(self, scopes: Sequence[Collection[str]]) -> None:
+        """Build BM25 for these collection sets now, so the next search does not pay for it.
+        Give them most recent first; only as many as the cache holds are built."""
+        for allowed in reversed(scopes[: self._bm25_cache_size]):
+            rows = self._rows(allowed)
+            if rows:
+                self._bm25(allowed, rows)
 
     def _sparse(self, query_text: str, allowed: Collection[str], rows: list[int], k: int) -> list[tuple[int, float]]:
         query = tokenize(query_text)
